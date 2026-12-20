@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createLook, sampleLook, sunDirection, settingPhase } from './daynight.js';
 import { ShootingStars } from './meteors.js';
+import { heightField, sampleField } from './terrain.js';
 
 export const PALETTE = {
   zenith: 0x3a6db5,
@@ -524,6 +525,7 @@ class TiledProps {
       return m;
     });
     this.centre = null;
+    this.items = []; // what is currently placed: { variant, position, angle, scale }, for ground queries
   }
 
   update(x, z) {
@@ -532,6 +534,7 @@ class TiledProps {
     if (this.centre && this.centre[0] === cx && this.centre[1] === cz) return;
     this.centre = [cx, cz];
     for (const m of this.meshes) m.count = 0;
+    this.items = [];
     const matrix = new THREE.Matrix4();
     for (let tz = cz - this.radius; tz <= cz + this.radius; tz++) {
       for (let tx = cx - this.radius; tx <= cx + this.radius; tx++) {
@@ -540,6 +543,7 @@ class TiledProps {
           const m = this.meshes[item.variant];
           matrix.compose(item.position, item.rotation, item.scale);
           m.setMatrixAt(m.count++, matrix);
+          this.items.push({ variant: item.variant, position: item.position, scale: item.scale, angle: 2 * Math.atan2(item.rotation.y, item.rotation.w) });
         }
       }
     }
@@ -548,6 +552,7 @@ class TiledProps {
 }
 
 const yRotation = (rand) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * Math.PI * 2);
+const SPIRES = new Set([5, 6]); // land variants that are rock pillars, avoided sideways rather than climbed over
 
 export class World {
   // dayLength: seconds for a full day; phase: time of day in [0, 1) (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight).
@@ -575,15 +580,17 @@ export class World {
     scene.add(this.sky, this.stars, this.far, this.near, this.ocean);
 
     const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const landVariants = [
+      islandGeometry(11), islandGeometry(23), islandGeometry(37), // 0-2: wild, trees only
+      islandGeometry(52, { houses: [1, 2], barn: true, fields: 2 }), // 3: farm
+      islandGeometry(67, { houses: [3, 4], barn: false, fields: 1 }), // 4: village
+      spireGeometry(5), spireGeometry(9), // 5-6
+      largeIslandGeometry(101), largeIslandGeometry(202), largeIslandGeometry(303), // 7-9: big islands
+    ];
+    this.fields = landVariants.map((geo, i) => (SPIRES.has(i) ? null : heightField(geo)));
     this.land = new TiledProps(scene, {
       tileSize: 420, radius: 3, salt: 1, material: solid,
-      variants: [
-        islandGeometry(11), islandGeometry(23), islandGeometry(37), // 0-2: wild, trees only
-        islandGeometry(52, { houses: [1, 2], barn: true, fields: 2 }), // 3: farm
-        islandGeometry(67, { houses: [3, 4], barn: false, fields: 1 }), // 4: village
-        spireGeometry(5), spireGeometry(9), // 5-6
-        largeIslandGeometry(101), largeIslandGeometry(202), largeIslandGeometry(303), // 7-9: big islands
-      ],
+      variants: landVariants,
       place(rand, x0, z0, size) {
         const items = [];
         // About one tile in five holds a big island (300-520 units across) and nothing else.
@@ -634,6 +641,41 @@ export class World {
         return items;
       },
     });
+  }
+
+  // Height of the land (world y) at (x, z) from the islands placed around the player; -Infinity over open water.
+  groundHeight(x, z) {
+    let best = -Infinity;
+    for (const it of this.land.items) {
+      const field = this.fields[it.variant];
+      if (!field) continue;
+      const dx = x - it.position.x;
+      const dz = z - it.position.z;
+      const reach = Math.max(it.scale.x, it.scale.z) * field.extent;
+      if (dx * dx + dz * dz > reach * reach) continue;
+      // Undo the instance's Y rotation and scale to get unit-space coordinates.
+      const c = Math.cos(it.angle);
+      const s = Math.sin(it.angle);
+      const h = sampleField(field, (c * dx - s * dz) / it.scale.x, (s * dx + c * dz) / it.scale.z);
+      if (h > -Infinity) best = Math.max(best, h * it.scale.y + it.position.y);
+    }
+    return best;
+  }
+
+  // Moves point p ({ x, y, z }) sideways out of any rock spire it is inside of; spires taper from radius 1 to 0.4.
+  pushOutOfSpires(p, margin = 5) {
+    for (const it of this.land.items) {
+      if (!SPIRES.has(it.variant)) continue;
+      const k = (p.y - it.position.y) / it.scale.y;
+      if (k > 1.1) continue;
+      const radius = it.scale.x * (1 - 0.6 * Math.max(0, Math.min(1, k))) + margin;
+      const dx = p.x - it.position.x;
+      const dz = p.z - it.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d >= radius || d < 1e-6) continue;
+      p.x = it.position.x + (dx / d) * radius;
+      p.z = it.position.z + (dz / d) * radius;
+    }
   }
 
   // Moves the sun and blends sky, fog, lights, water, haze, clouds, moon and stars for the time of day.

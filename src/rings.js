@@ -5,8 +5,10 @@ const RADIUS = 7;
 const AHEAD = 3;
 
 export class Rings {
-  constructor(scene) {
+  // groundHeight(x, z): world height of the land there (-Infinity over water), so rings never sit inside a hill.
+  constructor(scene, groundHeight = () => -Infinity) {
     this.scene = scene;
+    this.groundHeight = groundHeight;
     this.geo = new THREE.TorusGeometry(RADIUS, 0.75, 8, 28);
     this.target = new THREE.MeshLambertMaterial({ color: 0xffc83d, emissive: 0xff8a00, emissiveIntensity: 0.6, flatShading: true });
     this.next = new THREE.MeshLambertMaterial({
@@ -31,9 +33,11 @@ export class Rings {
   spawn(distance = null) {
     const heading = this.lastHeading + (distance ? 0 : (Math.random() - 0.5) * 1.6);
     const d = distance ?? 140 + Math.random() * 90;
-    const y = Math.max(22, Math.min(190, this.last.y + (distance ? 0 : (Math.random() - 0.5) * 70)));
+    const x = this.last.x - Math.sin(heading) * d;
+    const z = this.last.z - Math.cos(heading) * d;
+    const y = Math.max(22, this.groundHeight(x, z) + 18, Math.min(190, this.last.y + (distance ? 0 : (Math.random() - 0.5) * 70)));
     const ring = new THREE.Mesh(this.geo, this.next);
-    ring.position.set(this.last.x - Math.sin(heading) * d, y, this.last.z - Math.cos(heading) * d);
+    ring.position.set(x, y, z);
     ring.rotation.y = heading;
     this.scene.add(ring);
     this.list.push(ring);

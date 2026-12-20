@@ -54,6 +54,24 @@ test('nose up climbs, nose down dives and gains speed', () => {
   assert.ok(down.speed > up.speed);
 });
 
+test('land ahead makes the plane climb even with level input', () => {
+  const s = createFlightState();
+  const startY = s.y;
+  for (let i = 0; i < 120; i++) stepFlight(s, { bank: 0, pitch: 0, throttle: 0.5 }, 1 / 60, { floor: 0, clear: startY + 40 });
+  assert.ok(s.y > startY + 15, `y=${s.y}`);
+});
+
+test('the plane is lifted out of terrain it ends up below, and kept on top of it', () => {
+  const s = createFlightState();
+  for (let i = 0; i < 60; i++) stepFlight(s, { bank: 0, pitch: -1, throttle: 0.5 }, 1 / 60, { floor: 80, clear: 80 });
+  assert.ok(s.y > 78, `y=${s.y}`);
+});
+
+test('without terrain the input pitch is respected (no climb is forced)', () => {
+  const s = fly({ bank: 0, pitch: -0.5, throttle: 0.5 }, 1);
+  assert.ok(s.y < createFlightState().y);
+});
+
 test('a long dive skims the water instead of going under', () => {
   const s = fly({ bank: 0, pitch: -1, throttle: 1 }, 20);
   assert.ok(s.y >= FLIGHT.floor);

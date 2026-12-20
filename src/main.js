@@ -51,7 +51,7 @@ const birds = new Birds(scene);
 const plane = createPlaneMesh();
 scene.add(plane);
 const trails = new Trails(scene);
-const rings = new Rings(scene);
+const rings = new Rings(scene, (x, z) => world.groundHeight(x, z));
 const input = new Input({ invertPitch: localStorage.getItem('invertPitch') === '1' });
 input.motion.start();
 const sound = new SoundScape();
@@ -231,6 +231,21 @@ function updateHud() {
   arrow.style.transform = `translate(-50%, -50%) rotate(${-angle}rad)`;
 }
 
+// Ground under the plane and along its path for the next ~1.8 s: stay 4 units above it, and climb early to pass
+// the highest land ahead with 10 units to spare.
+const terrain = { floor: -Infinity, clear: -Infinity };
+function terrainAhead() {
+  const here = world.groundHeight(flight.x, flight.z);
+  let ahead = here;
+  for (const t of [0.3, 0.7, 1.2, 1.8]) {
+    const d = flight.speed * t;
+    ahead = Math.max(ahead, world.groundHeight(flight.x - Math.sin(flight.heading) * d, flight.z - Math.cos(flight.heading) * d));
+  }
+  terrain.floor = here + 4;
+  terrain.clear = ahead + 10;
+  return terrain;
+}
+
 let last = performance.now();
 let frames = 0;
 let fpsAt = last;
@@ -240,7 +255,10 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   input.update(now);
-  if (state !== 'pause') stepFlight(flight, state === 'play' ? input : AUTOPILOT, dt);
+  if (state !== 'pause') {
+    stepFlight(flight, state === 'play' ? input : AUTOPILOT, dt, terrainAhead());
+    world.pushOutOfSpires(flight);
+  }
   plane.position.set(flight.x, flight.y, flight.z);
   plane.rotation.set(flight.pitch, flight.heading, -flight.bank, 'YXZ');
   plane.material.emissiveIntensity = 0.3 + 0.7 * world.daylight;
