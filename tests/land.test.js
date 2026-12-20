@@ -66,3 +66,21 @@ test('small props and houses never stand in a lake', () => {
     }
   }
 });
+
+// Gummy bears are hilltop landmarks: they must sit on high ground, well above the lakes.
+test('gummy bears sit on high ground', () => {
+  const { kinds } = ground.props();
+  const bear = new Set(kinds.bear);
+  let found = 0;
+  for (let tx = -15; tx <= 15; tx++) {
+    for (let tz = -15; tz <= 15; tz++) {
+      for (const item of ground.place(rng(hash2(tx, tz, 1)), tx * 420, tz * 420, 420, ground.height)) {
+        if (!bear.has(item.variant)) continue;
+        found++;
+        const h = ground.height(item.position.x, item.position.z);
+        assert.ok(h >= 38, `bear at (${item.position.x.toFixed(1)}, ${item.position.z.toFixed(1)}) sits at height ${h.toFixed(1)}`);
+      }
+    }
+  }
+  assert.ok(found > 0, 'no gummy bears found, the test would be vacuous');
+});

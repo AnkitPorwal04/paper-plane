@@ -267,6 +267,27 @@ function gumdrop(parts, t, rand, size = 1) {
   parts.push(part(t(g), pick(rand, CANDY.bright)));
 }
 
+// A giant gummy bear sitting with its legs stretched forward, about 40 units tall, facing +z: body and head
+// (smooth-ish), ears, snout, arms and legs, two eyes and a nose. One gummy colour (~360 triangles).
+function gummyBear(parts, color) {
+  const blob = (r, detail, sx, sy, sz, x, y, z, c = color) => {
+    const g = new THREE.IcosahedronGeometry(r, detail);
+    g.scale(sx, sy, sz);
+    g.translate(x, y, z);
+    parts.push(part(g, c));
+  };
+  blob(10, 1, 1, 1.25, 0.9, 0, 12, 0); // body
+  blob(8, 1, 1, 0.92, 0.9, 0, 30, 0.5); // head
+  for (const s of [-1, 1]) {
+    blob(3, 0, 1, 1, 0.6, s * 6, 36.5, 0); // ears
+    blob(3.6, 0, 1, 2, 1, s * 10, 15, 2); // arms
+    blob(4.2, 0, 1, 1, 2, s * 5.5, 3, 8); // legs
+    blob(1, 0, 1, 1, 1, s * 3, 32, 7, 0x3a1a1a); // eyes
+  }
+  blob(3.2, 0, 1, 0.8, 1, 0, 28, 7); // snout
+  blob(1.2, 0, 1, 1, 1, 0, 29.5, 9.8, 0x3a1a1a); // nose
+}
+
 // ---------------------------------------------------------------- candy land: rolling frosting hills, soda lakes
 
 // Height in world units. Rolling land around y = 24, ridged mountain ranges where a broad mask allows them (peaks up
@@ -330,14 +351,15 @@ function candyProps() {
   for (const seed of [12, 13]) add('giant', propVariant(LANDMARK, (p) => swirlLollipop(p, asIs, rng(seed), 3.4, 12, 3)));
   add('spire', candy.spire.build(5, 0));
   add('spire', candy.spire.build(9, 1));
+  for (const color of [0xff3b4a, 0x4fd65a, 0xff9a2e, 0xffd84a]) add('bear', propVariant(LANDMARK, (p) => gummyBear(p, color)));
   return { variants, kinds, spires: kinds.spire };
 }
 
 const yTurn = (rand) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * Math.PI * 2);
 
-// Lays out one tile: maybe a castle on flat ground, maybe a gingerbread village, maybe a giant lollipop or a candy-cane
-// spire, and lollipop forests. Nothing stands in a lake. `ring`: small props show within 1 tile of the player,
-// houses within 2, landmarks always.
+// Lays out one tile: maybe a castle on flat ground, maybe a gingerbread village, maybe a giant lollipop, a candy-cane
+// spire or a giant gummy bear on high ground, and lollipop forests. Nothing stands in a lake. `ring`: small props show
+// within 1 tile of the player, houses within 2, landmarks always.
 function candyPlace(rand, x0, z0, size, height) {
   const { kinds } = candyKinds;
   const items = [];
@@ -402,6 +424,17 @@ function candyPlace(rand, x0, z0, size, height) {
       taken.push({ x, z, r: 15 });
     }
   }
+  // A giant gummy bear sitting on high ground, looking out over the land.
+  if (rand() < 0.15) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const [x, z] = inTile(40);
+      const s = span(x, z, 16);
+      if (s.lo < 40 || s.hi - s.lo > 10 || !free(x, z, 22)) continue;
+      put('bear', x, s.lo - 2, z, uniform(LANDMARK * (0.9 + rand() * 0.25)), 3);
+      taken.push({ x, z, r: 22 });
+      break;
+    }
+  }
   const tree = (x, z) => {
     const h = height(x, z);
     const pickKind = rand();
@@ -428,7 +461,7 @@ const candyKinds = {
     if (!this.cache) {
       const k = {};
       let i = 0;
-      for (const [kind, n] of [['ball', 4], ['swirl', 3], ['gumdrop', 3], ['cane', 1], ['house', 3], ['castle', 1], ['giant', 2], ['spire', 2]]) {
+      for (const [kind, n] of [['ball', 4], ['swirl', 3], ['gumdrop', 3], ['cane', 1], ['house', 3], ['castle', 1], ['giant', 2], ['spire', 2], ['bear', 4]]) {
         k[kind] = Array.from({ length: n }, () => i++);
       }
       this.cache = k;
