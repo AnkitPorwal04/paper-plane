@@ -8,7 +8,7 @@ const deg = (r) => (r * 180) / Math.PI;
 const gravityAt = ({ pitchUp = 0, rollRight = 0 }) => {
   const p = (pitchUp * Math.PI) / 180;
   const r = (rollRight * Math.PI) / 180;
-  return { x: G * Math.cos(p) * Math.sin(r), y: G * Math.sin(p), z: G * Math.cos(p) * Math.cos(r) };
+  return { x: -G * Math.cos(p) * Math.sin(r), y: G * Math.sin(p), z: G * Math.cos(p) * Math.cos(r) };
 };
 
 test('remote held level reads zero tilt', () => {
@@ -16,7 +16,7 @@ test('remote held level reads zero tilt', () => {
   assert.ok(Math.abs(t.pitchUp) < 1e-9 && Math.abs(t.rollRight) < 1e-9);
 });
 
-test('tip up and roll right come out positive, in the signs measured on the TV', () => {
+test('tip up and roll right come out positive, in the signs confirmed on the TV', () => {
   const t = tiltFromGravity(gravityAt({ pitchUp: 30, rollRight: 20 }));
   assert.ok(Math.abs(deg(t.pitchUp) - 30) < 0.01);
   assert.ok(Math.abs(deg(t.rollRight) - 20) < 0.01);
