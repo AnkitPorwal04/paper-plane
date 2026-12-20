@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createLook, sampleLook, sunDirection, settingPhase } from './daynight.js';
+import { ShootingStars } from './meteors.js';
 
 export const PALETTE = {
   zenith: 0x3a6db5,
@@ -16,6 +17,7 @@ export const PALETTE = {
   rock: 0x8d867c,
   trunk: 0x7a5236,
   leaves: 0x3f7f3a,
+  leavesLight: 0x568f3e,
   cloud: 0xffffff,
   wallCream: 0xfff3d6,
   wallWhite: 0xfffaf0,
@@ -115,10 +117,11 @@ function solid(faces, centre, matrix, color) {
 
 // Box walls (8 triangles, open top and bottom) under a gabled roof with eaves (8), plus an optional chimney (10).
 // The walls run from y0 (sunk into the hill) to y1; the ridge runs along local x.
+// `unit` sizes the eaves and chimney: BUILDING_SCALE suits small islands; big islands pass a smaller one.
 const BUILDING_SCALE = 1.7;
-function house(parts, { x, z, angle, w, d, y0, y1, rh, wall, roof, chimney }) {
+function house(parts, { x, z, angle, w, d, y0, y1, rh, wall, roof, chimney, unit = BUILDING_SCALE }) {
   const m = new THREE.Matrix4().makeRotationY(angle).setPosition(x, 0, z);
-  const hx = w / 2, hz = d / 2, ov = 0.008 * BUILDING_SCALE;
+  const hx = w / 2, hz = d / 2, ov = 0.008 * unit;
   const ex = hx + ov, ez = hz + ov, yr = y1 + rh;
   parts.push(solid([
     [[-hx, y0, -hz], [hx, y0, -hz], [hx, y1, -hz], [-hx, y1, -hz]],
@@ -134,7 +137,7 @@ function house(parts, { x, z, angle, w, d, y0, y1, rh, wall, roof, chimney }) {
     [[-ex, y1, -ez], [ex, y1, -ez], [ex, y1, ez], [-ex, y1, ez]],
   ], [0, y1 + rh / 3, 0], m, roof));
   if (chimney) {
-    const cx = w * 0.25 * chimney, cz = d * 0.22, s = 0.0105 * BUILDING_SCALE, b = y1 + rh * 0.25, t = yr + 0.012 * BUILDING_SCALE;
+    const cx = w * 0.25 * chimney, cz = d * 0.22, s = 0.0105 * unit, b = y1 + rh * 0.25, t = yr + 0.012 * unit;
     parts.push(solid([
       [[cx - s, b, cz - s], [cx + s, b, cz - s], [cx + s, t, cz - s], [cx - s, t, cz - s]],
       [[cx - s, b, cz + s], [cx + s, b, cz + s], [cx + s, t, cz + s], [cx - s, t, cz + s]],
@@ -246,6 +249,125 @@ function islandGeometry(seed, settlement = null) {
     const trunk = new THREE.CylinderGeometry(0.018, 0.024, 0.1, 5);
     trunk.translate(x, y + 0.05, z);
     parts.push(part(crown, PALETTE.leaves), part(trunk, PALETTE.trunk));
+  }
+  return mergeGeometries(parts);
+}
+
+// Big islands are instanced at about BIG_R horizontally and BIG_H vertically (see `place`). Their trees and
+// houses are sized in world units divided by those, so they match the ones on small islands.
+const BIG_R = 200;
+const BIG_H = 85;
+
+// An irregular coastline: radius multiplier by angle.
+function coastline(rand) {
+  const p = [rand() * 6, rand() * 6, rand() * 6];
+  return (a) => 1 + 0.16 * Math.sin(3 * a + p[0]) + 0.08 * Math.sin(5 * a + p[1]) + 0.05 * Math.sin(9 * a + p[2]);
+}
+
+function coastDisc(radius, shape, yBottom, yTop, rand) {
+  const g = new THREE.CylinderGeometry(radius, radius * 1.06, yTop - yBottom, 28);
+  g.translate(0, (yTop + yBottom) / 2, 0);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const f = shape(Math.atan2(p.getZ(i), p.getX(i)));
+    p.setX(i, p.getX(i) * f);
+    p.setZ(i, p.getZ(i) * f);
+  }
+  return jitter(g, 0.015, rand);
+}
+
+// A big island: sandy rim, green lowland, 3-5 rolling hills, pine forests in clusters, 1-2 villages and fields.
+function largeIslandGeometry(seed) {
+  const rand = rng(seed);
+  const shape = coastline(rand);
+  const LOWLAND = 0.085;
+  const parts = [
+    part(coastDisc(1, shape, -0.1, 0.05, rand), PALETTE.sand),
+    part(coastDisc(0.88, shape, 0, LOWLAND, rand), PALETTE.grass),
+  ];
+  const hills = [];
+  const hillCount = 3 + Math.floor(rand() * 3);
+  for (let i = 0; i < hillCount; i++) {
+    const a = rand() * Math.PI * 2;
+    const d = rand() * 0.45 * shape(a);
+    const r = 0.2 + rand() * 0.22;
+    const top = (14 + rand() * 34) / BIG_H;
+    const g = new THREE.IcosahedronGeometry(r, 1);
+    g.scale(1, top / r, 1);
+    g.translate(Math.cos(a) * d, LOWLAND * 0.5, Math.sin(a) * d);
+    hills.push(part(jitter(g, 0.03, rand), PALETTE.grass));
+  }
+  const hillGeo = mergeGeometries(hills);
+  parts.push(hillGeo);
+  const onHill = surfaceHeight(hillGeo);
+  const onLand = (x, z) => Math.hypot(x, z) < 0.84 * shape(Math.atan2(z, x));
+  const ground = (x, z) => Math.max(onHill(x, z), onLand(x, z) ? LOWLAND : -Infinity);
+  const taken = [];
+  const free = (x, z, r) => !taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + r);
+
+  // Villages on the flat lowland, each with fields around it.
+  const WALLS = [PALETTE.wallCream, PALETTE.wallWhite, PALETTE.wallPeach, PALETTE.wallSage];
+  const ROOFS = [PALETTE.roofClay, PALETTE.roofRed, PALETTE.roofSlate];
+  const crops = [PALETTE.fieldWheat, PALETTE.fieldHay, PALETTE.fieldPlough, PALETTE.fieldGreen];
+  const villages = 1 + Math.floor(rand() * 2);
+  for (let v = 0; v < villages; v++) {
+    let centre = null;
+    for (let attempt = 0; attempt < 60 && !centre; attempt++) {
+      const a = rand() * Math.PI * 2, d = rand() * 0.6;
+      const x = Math.cos(a) * d, z = Math.sin(a) * d;
+      if (onLand(x, z) && onHill(x, z) < LOWLAND && free(x, z, 0.12)) centre = { x, z };
+    }
+    if (!centre) continue;
+    const houses = 3 + Math.floor(rand() * 4);
+    for (let i = 0; i < houses; i++) {
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const a = rand() * Math.PI * 2, d = 0.015 + rand() * 0.06;
+        const x = centre.x + Math.cos(a) * d, z = centre.z + Math.sin(a) * d;
+        const w = (5 + rand() * 3) / BIG_R, dd = (4 + rand() * 2) / BIG_R, r = Math.hypot(w, dd) / 2;
+        if (!onLand(x, z) || onHill(x, z) > LOWLAND || !free(x, z, r + 0.006)) continue;
+        taken.push({ x, z, r });
+        house(parts, {
+          x, z, angle: rand() * Math.PI * 2, w, d: dd, y0: LOWLAND - 0.004, y1: LOWLAND + (3.5 + rand()) / BIG_H,
+          rh: (3 + rand()) / BIG_H, wall: WALLS[Math.floor(rand() * 4)], roof: ROOFS[Math.floor(rand() * 3)],
+          chimney: rand() < 0.6 ? 1 : 0, unit: 0.375,
+        });
+        break;
+      }
+    }
+    const fields = 2 + Math.floor(rand() * 2);
+    for (let i = 0; i < fields; i++) {
+      const a = rand() * Math.PI * 2, d = 0.1 + rand() * 0.06;
+      const x = centre.x + Math.cos(a) * d, z = centre.z + Math.sin(a) * d;
+      const fa = (8 + rand() * 6) / BIG_R, fb = (6 + rand() * 4) / BIG_R;
+      if (!onLand(x, z) || onHill(x, z) > LOWLAND || !free(x, z, Math.hypot(fa, fb))) continue;
+      taken.push({ x, z, r: Math.hypot(fa, fb) });
+      const k = Math.floor(rand() * 4);
+      field(parts, ground, { x, z, angle: rand() * Math.PI * 2, a: fa, b: fb, colors: [crops[k], crops[(k + 1) % 4], crops[(k + 2) % 4]] });
+    }
+  }
+
+  // Pines: a few forest clusters plus scattered trees, open cones (6 triangles each).
+  const tree = (x, z) => {
+    const y = ground(x, z);
+    if (!Number.isFinite(y) || !free(x, z, 0.012)) return;
+    const h = (9 + rand() * 8) / BIG_H;
+    const cone = new THREE.ConeGeometry((3 + rand() * 2.5) / BIG_R, h, 6, 1, true);
+    cone.translate(x, y + h / 2 - 0.006, z);
+    parts.push(part(cone, rand() < 0.5 ? PALETTE.leaves : PALETTE.leavesLight));
+  };
+  const forests = 2 + Math.floor(rand() * 3);
+  for (let f = 0; f < forests; f++) {
+    const a = rand() * Math.PI * 2, d = rand() * 0.6;
+    const cx = Math.cos(a) * d, cz = Math.sin(a) * d;
+    const n = 10 + Math.floor(rand() * 12);
+    for (let i = 0; i < n; i++) {
+      const ta = rand() * Math.PI * 2, td = Math.sqrt(rand()) * 0.13;
+      tree(cx + Math.cos(ta) * td, cz + Math.sin(ta) * td);
+    }
+  }
+  for (let i = 0; i < 18; i++) {
+    const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * 0.8;
+    tree(Math.cos(a) * d, Math.sin(a) * d);
   }
   return mergeGeometries(parts);
 }
@@ -371,7 +493,7 @@ function starField() {
 }
 
 function ocean(time) {
-  const geo = new THREE.PlaneGeometry(3600, 3600, 90, 90);
+  const geo = new THREE.PlaneGeometry(3600, 3600, 64, 64);
   geo.rotateX(-Math.PI / 2);
   const material = new THREE.MeshLambertMaterial({ color: PALETTE.water, flatShading: true });
   material.onBeforeCompile = (shader) => {
@@ -449,6 +571,7 @@ export class World {
     this.far = mountainBand(2000, 90, 300, 0xc7b6c4, 0xe9c3a6, 7);
     this.near = mountainBand(1700, 50, 190, 0x8e9fbe, 0xd8b9a3, 11);
     this.ocean = ocean(this.time);
+    this.meteors = new ShootingStars(scene);
     scene.add(this.sky, this.stars, this.far, this.near, this.ocean);
 
     const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
@@ -459,10 +582,22 @@ export class World {
         islandGeometry(52, { houses: [1, 2], barn: true, fields: 2 }), // 3: farm
         islandGeometry(67, { houses: [3, 4], barn: false, fields: 1 }), // 4: village
         spireGeometry(5), spireGeometry(9), // 5-6
+        largeIslandGeometry(101), largeIslandGeometry(202), largeIslandGeometry(303), // 7-9: big islands
       ],
       place(rand, x0, z0, size) {
         const items = [];
-        const n = rand() < 0.4 ? 0 : rand() < 0.8 ? 1 : 2;
+        // About one tile in five holds a big island (300-520 units across) and nothing else.
+        if (rand() < 0.22) {
+          const r = 150 + rand() * 110;
+          items.push({
+            variant: 7 + Math.floor(rand() * 3),
+            position: new THREE.Vector3(x0 + size * (0.3 + rand() * 0.4), -1, z0 + size * (0.3 + rand() * 0.4)),
+            rotation: yRotation(rand),
+            scale: new THREE.Vector3(r, r * (0.36 + rand() * 0.14), r * (0.85 + rand() * 0.15)),
+          });
+          return items;
+        }
+        const n = rand() < 0.25 ? 0 : rand() < 0.7 ? 1 : 2;
         for (let i = 0; i < n; i++) {
           const spire = rand() < 0.3;
           const r = spire ? 8 + rand() * 8 : 28 + rand() * 45;
@@ -541,12 +676,13 @@ export class World {
       this.lookAge = 0;
       this.applyTimeOfDay();
     }
+    this.meteors.update(dt, camera, this.look.stars);
     const { x, z } = camera.position;
     this.sky.position.copy(camera.position);
     this.stars.position.copy(camera.position);
     this.far.position.set(x, 0, z);
     this.near.position.set(x, 0, z);
-    const cell = 3600 / 90;
+    const cell = 3600 / 64;
     this.ocean.position.set(Math.round(x / cell) * cell, 0, Math.round(z / cell) * cell);
     // Moonlight takes over once the sun is below the horizon.
     this.sun.position.copy(focus).addScaledVector(SUN_DIR.y > -0.03 ? SUN_DIR : this.moonDir, 200);
