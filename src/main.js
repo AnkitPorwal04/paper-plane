@@ -1,4 +1,4 @@
-// Paper Plane: glide through golden rings by tilting the Magic Remote.
+// Paper Plane: free flight by tilting the Magic Remote. No score, no timer; rings are just there to fly through.
 import * as THREE from 'three';
 import { World } from './world.js';
 import { createPlaneMesh, Trails } from './plane.js';
@@ -51,14 +51,7 @@ input.motion.start();
 
 const flight = createFlightState();
 const AUTOPILOT = { bank: 0.22, pitch: 0, throttle: 0.35 };
-const START_TIME = 30;
-const RING_BONUS = 4;
-const MAX_TIME = 60;
 let state = 'title';
-let score = 0;
-let timeLeft = 0;
-let best = Number(localStorage.getItem('best') || 0);
-let newBest = false;
 
 // ---------------------------------------------------------------- menus
 const HELP = 'Tilt the remote: roll to turn, tip up or down to climb or dive · Wheel: speed · OK: re-centre · Back: pause';
@@ -74,13 +67,8 @@ function exitApp() {
   else window.close();
 }
 const MENUS = {
-  title: () => ({ title: 'Paper Plane', subtitle: 'Fly through the golden rings. Each one adds time.', buttons: [['Start', start], [pitchLabel(), togglePitch]] }),
-  pause: () => ({ title: 'Paused', subtitle: `${score} rings so far`, buttons: [['Resume', resume], [pitchLabel(), togglePitch], ['Quit', exitApp]] }),
-  over: () => ({
-    title: `${score} ring${score === 1 ? '' : 's'}`,
-    subtitle: newBest ? 'New best!' : `Best: ${best}`,
-    buttons: [['Fly Again', start], ['Quit', exitApp]],
-  }),
+  title: () => ({ title: 'Paper Plane', subtitle: 'Fly anywhere. Golden rings are there if you feel like it.', buttons: [['Fly', start], [pitchLabel(), togglePitch]] }),
+  pause: () => ({ title: 'Paused', subtitle: '', buttons: [['Resume', resume], [pitchLabel(), togglePitch], ['Quit', exitApp]] }),
 };
 
 function showMenu(name) {
@@ -115,9 +103,6 @@ function toast(text) {
 
 function start() {
   input.recentre();
-  score = 0;
-  timeLeft = START_TIME;
-  newBest = false;
   rings.reset(flight);
   hideMenu();
   state = 'play';
@@ -134,14 +119,6 @@ function pause() {
   state = 'pause';
   showMenu('pause');
 }
-function gameOver() {
-  state = 'over';
-  newBest = score > best;
-  if (newBest) { best = score; localStorage.setItem('best', String(best)); }
-  report('over', { score });
-  showMenu('over');
-}
-
 input.on('ok', () => {
   if (menuOpen()) {
     const el = document.activeElement;
@@ -195,10 +172,6 @@ function setText(id, text) {
 }
 
 function updateHud() {
-  setText('scoreVal', String(score));
-  const secs = Math.ceil(timeLeft);
-  setText('timer', String(secs));
-  $('timer').classList.toggle('low', secs <= 5);
   $('speedFill').style.width = `${((flight.speed - FLIGHT.minSpeed) / (FLIGHT.maxSpeed - FLIGHT.minSpeed)) * 100}%`;
   $('hint').classList.toggle('show', state === 'play' && input.stalled);
 
@@ -231,18 +204,7 @@ function frame(now) {
   plane.position.set(flight.x, flight.y, flight.z);
   plane.rotation.set(flight.pitch, flight.heading, -flight.bank, 'YXZ');
 
-  if (state === 'play') {
-    timeLeft -= dt;
-    const got = rings.update(plane.position, dt, now / 1000);
-    if (got) {
-      score += got;
-      timeLeft = Math.min(MAX_TIME, timeLeft + RING_BONUS * got);
-      $('score').classList.remove('pop');
-      void $('score').offsetWidth;
-      $('score').classList.add('pop');
-    }
-    if (timeLeft <= 0) { timeLeft = 0; gameOver(); }
-  }
+  if (state === 'play') rings.update(plane.position, dt, now / 1000);
 
   trails.update(plane);
   placeCamera(dt);
@@ -260,12 +222,12 @@ function frame(now) {
 }
 
 setInterval(() => report('status', {
-  state, fps, score, source: input.source, stalled: input.stalled, antialias,
+  state, fps, source: input.source, stalled: input.stalled, antialias,
   calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
   bank: +input.bank.toFixed(2), pitch: +input.pitch.toFixed(2), throttle: +input.throttle.toFixed(2),
 }), 5000);
 
-if (debug) window.__game = { flight, rings, input, camera, state: () => ({ state, score, timeLeft }) };
+if (debug) window.__game = { flight, rings, input, camera, state: () => ({ state }) };
 report('launch', { launch, ua: navigator.userAgent, antialias });
 placeCamera(0);
 showMenu('title');
