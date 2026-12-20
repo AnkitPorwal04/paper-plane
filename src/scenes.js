@@ -290,6 +290,36 @@ function gummyBear(parts, color) {
   blob(1.2, 0, 1, 1, 1, 0, 29.5, 9.8, 0x3a1a1a); // nose
 }
 
+// A cotton-candy tree: two or three fluffy puffs on a paper stick (~50 triangles).
+function cottonCandyTree(parts, t, rand, color) {
+  const h = 8 + rand() * 3;
+  const top = h + 6;
+  stick(parts, t, h, 0.35, top, 0.6);
+  const puffs = 2 + Math.floor(rand() * 2);
+  for (let i = 0; i < puffs; i++) {
+    const r = 2.6 + rand() * 1.2;
+    const g = new THREE.IcosahedronGeometry(r, 0);
+    g.translate((rand() - 0.5) * 2.4, h + 1.5 + i * 1.6, (rand() - 0.5) * 2.4);
+    parts.push(part(t(swayable(g, top, 0.6)), color));
+  }
+}
+
+// An ice-cream tree: a waffle cone standing point down, a scoop and a cherry on top (~40 triangles).
+function iceCreamTree(parts, t, rand, scoop) {
+  const h = 7 + rand() * 3, r = 2.2 + rand() * 0.6;
+  const top = h + r * 2.4;
+  const cone = new THREE.ConeGeometry(r, h, 6, 1, true);
+  cone.rotateX(Math.PI);
+  cone.translate(0, h / 2, 0);
+  parts.push(part(t(swayable(cone, top, 0.4)), 0xe0a860));
+  const ball = new THREE.IcosahedronGeometry(r * 1.15, 0);
+  ball.translate(0, h + r * 0.7, 0);
+  parts.push(part(t(swayable(ball, top, 0.4)), scoop));
+  const cherry = new THREE.IcosahedronGeometry(r * 0.3, 0);
+  cherry.translate(0, h + r * 1.85, 0);
+  parts.push(part(t(swayable(cherry, top, 0.4)), 0xe8384f));
+}
+
 // ---------------------------------------------------------------- candy land: rolling frosting hills, soda lakes
 
 // Height in world units. Rolling land around y = 24, ridged mountain ranges where a broad mask allows them (peaks up
@@ -354,6 +384,8 @@ function candyProps() {
   add('spire', candy.spire.build(5, 0));
   add('spire', candy.spire.build(9, 1));
   for (const color of [0xff3b4a, 0x4fd65a, 0xff9a2e, 0xffd84a]) add('bear', propVariant(LANDMARK, (p) => gummyBear(p, color)));
+  for (const [seed, color] of [[14, 0xffb3d9], [15, 0xa8d8ff], [16, 0xd9b8ff]]) add('cotton', propVariant(PROP, (p) => cottonCandyTree(p, asIs, rng(seed), color)));
+  for (const [seed, scoop] of [[17, 0xff9cc4], [18, 0xa9ead0], [19, 0xfff3dc]]) add('icecream', propVariant(PROP, (p) => iceCreamTree(p, asIs, rng(seed), scoop)));
   return { variants, kinds, spires: kinds.spire };
 }
 
@@ -441,7 +473,7 @@ function candyPlace(rand, x0, z0, size, height) {
     const h = height(x, z);
     const pickKind = rand();
     if (h < 3 || !free(x, z, 4)) return;
-    const kind = pickKind < 0.45 ? 'ball' : pickKind < 0.65 ? 'swirl' : pickKind < 0.95 ? 'gumdrop' : 'cane';
+    const kind = pickKind < 0.3 ? 'ball' : pickKind < 0.42 ? 'swirl' : pickKind < 0.57 ? 'cotton' : pickKind < 0.7 ? 'icecream' : pickKind < 0.96 ? 'gumdrop' : 'cane';
     put(kind, x, h - 0.8, z, uniform(PROP * (0.85 + rand() * 0.35)), 1);
   };
   const clusters = 2 + Math.floor(rand() * 3);
@@ -463,7 +495,7 @@ const candyKinds = {
     if (!this.cache) {
       const k = {};
       let i = 0;
-      for (const [kind, n] of [['ball', 4], ['swirl', 3], ['gumdrop', 3], ['cane', 1], ['house', 3], ['castle', 1], ['giant', 2], ['spire', 2], ['bear', 4]]) {
+      for (const [kind, n] of [['ball', 4], ['swirl', 3], ['gumdrop', 3], ['cane', 1], ['house', 3], ['castle', 1], ['giant', 2], ['spire', 2], ['bear', 4], ['cotton', 3], ['icecream', 3]]) {
         k[kind] = Array.from({ length: n }, () => i++);
       }
       this.cache = k;
