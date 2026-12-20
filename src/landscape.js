@@ -11,7 +11,7 @@
 // }
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { rng, pick, jitter, part, surfaceHeight, solid } from './geometry.js';
+import { rng, pick, jitter, part, surfaceHeight, solid, glowing } from './geometry.js';
 
 // Big islands are instanced at about BIG_R horizontally and BIG_H vertically (see World). Their props are sized in
 // world units divided by those, so they match the ones on small islands.
@@ -33,6 +33,16 @@ export function house(parts, { x, z, angle, w, d, y0, y1, rh, wall, roof, chimne
     [[-hx, y0, -hz], [-hx, y0, hz], [-hx, y1, hz], [-hx, y1, -hz]],
     [[hx, y0, -hz], [hx, y0, hz], [hx, y1, hz], [hx, y1, -hz]],
   ], [0, (y0 + y1) / 2, 0], m, wall));
+  const winW = w * 0.16, winH = (y1 - y0) * 0.28, winY = y1 - (y1 - y0) * 0.38;
+  for (const side of [1, -1]) {
+    for (const wx of [-w * 0.25, w * 0.25]) {
+      const g = new THREE.PlaneGeometry(winW, winH);
+      if (side < 0) g.rotateY(Math.PI);
+      g.translate(wx, winY, side * (hz + 0.004 * unit));
+      g.applyMatrix4(m);
+      parts.push(part(glowing(g), 0xffd27a));
+    }
+  }
   parts.push(solid([
     [[-ex, y1, -ez], [ex, y1, -ez], [ex, yr, 0], [-ex, yr, 0]],
     [[-ex, y1, ez], [ex, y1, ez], [ex, yr, 0], [-ex, yr, 0]],

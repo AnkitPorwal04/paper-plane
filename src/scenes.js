@@ -19,7 +19,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { compileKeys } from './daynight.js';
-import { rng, pick, jitter, part } from './geometry.js';
+import { rng, pick, jitter, part, glowing } from './geometry.js';
 import { BIG_R, BIG_H, house } from './landscape.js';
 import { noise2, fbm, ridged, smoothstep } from './noise.js';
 
@@ -241,6 +241,21 @@ function castle(parts, t, rand) {
   let i = 0;
   for (const x of [-S, S]) for (const z of [-S, S]) tower(x, z, 6, 30, i++ % 2 ? LAVENDER : WALL);
   tower(0, 0, 7, 50, WALL);
+  // Windows that glow at night: two on each face of the keep, one on each corner tower facing out.
+  const window = (x, y, z, angle, w, h) => {
+    const g = new THREE.PlaneGeometry(w, h);
+    g.rotateY(angle);
+    g.translate(x, y, z);
+    parts.push(part(t(glowing(g)), 0xffd27a));
+  };
+  for (let f = 0; f < 4; f++) {
+    const a = (f * Math.PI) / 2, nx = Math.sin(a), nz = Math.cos(a);
+    for (const off of [-4, 4]) window(nx * 9.05 + nz * off, 22, nz * 9.05 - nx * off, a, 2.4, 3.6);
+  }
+  for (const x of [-S, S]) for (const z of [-S, S]) {
+    const a = Math.atan2(x, z), nx = Math.sin(a), nz = Math.cos(a);
+    window(x + nx * 6.1, 20, z + nz * 6.1, a, 2.2, 3.4);
+  }
 }
 
 // A gumdrop: a squat frustum with a flat top (20 triangles).

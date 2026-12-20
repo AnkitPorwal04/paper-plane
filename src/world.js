@@ -186,6 +186,7 @@ export class World {
     this.root = new THREE.Group();
     scene.add(this.root);
     this.time = { value: 0 };
+    this.night = { value: 0 };
     this.dayLength = dayLength;
     this.phase = phase;
     this.look = createLook();
@@ -207,9 +208,11 @@ export class World {
 
     const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     // Props with a sway weight (lollipops, little canes) lean in the wind, each instance in its own phase.
+    // Parts with a glow weight (house and castle windows) light up warm yellow at night.
     solid.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.time;
-      shader.vertexShader = `attribute float sway;\nuniform float uTime;\n${shader.vertexShader}`.replace(
+      shader.uniforms.uNight = this.night;
+      shader.vertexShader = `attribute float sway;\nattribute float glow;\nvarying float vGlow;\nuniform float uTime;\n${shader.vertexShader}`.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         float ph = uTime * 1.6;
@@ -217,7 +220,12 @@ export class World {
           ph += (instanceMatrix[3].x + instanceMatrix[3].z) * 0.013;
         #endif
         transformed.x += sway * sin(ph);
-        transformed.z += sway * 0.6 * cos(ph * 0.8);`,
+        transformed.z += sway * 0.6 * cos(ph * 0.8);
+        vGlow = glow;`,
+      );
+      shader.fragmentShader = `uniform float uNight;\nvarying float vGlow;\n${shader.fragmentShader}`.replace(
+        '#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n  totalEmissiveRadiance += vec3(1.0, 0.78, 0.42) * vGlow * uNight * 1.6;',
       );
     };
     if (def.ground) this.buildLand(solid);
@@ -379,6 +387,7 @@ export class World {
     this.stars.material.opacity = look.stars;
     this.stars.visible = look.stars > 0.01;
     this.daylight = Math.max(0, Math.min(1, (sunDir.y + 0.1) / 0.35));
+    this.night.value = 1 - this.daylight;
   }
 
   update(dt, camera, focus) {
