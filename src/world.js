@@ -1,5 +1,6 @@
-// The world of one scene: gradient sky with sun and moon, wave-animated ocean, distant mountain bands, stars and
-// shooting stars, and endless islands, spires and clouds laid out on tiles that follow the player.
+// The world of one scene: gradient sky with sun and moon, wave-animated water, distant mountain bands, stars and
+// shooting stars, clouds, and either endless islands and spires on tiles (island scenes) or continuous land with lakes
+// and props on tiles (land scenes), all following the player.
 // Budget from the G3 probe: ~1,000 draw calls and ~80k triangles hold 60 fps; this stays well under.
 import * as THREE from 'three';
 import { createLook, sampleLook, sunDirection, settingPhase } from './daynight.js';
@@ -7,6 +8,7 @@ import { ShootingStars } from './meteors.js';
 import { heightField, sampleField } from './terrain.js';
 import { rng, hash2, cloudGeometry } from './geometry.js';
 import { islandGeometry, largeIslandGeometry } from './landscape.js';
+import { Landmass } from './landmass.js';
 
 function skyDome(sunDir) {
   const material = new THREE.ShaderMaterial({
@@ -127,11 +129,10 @@ function ocean(time) {
 
 // Instanced props on a tile grid around the player; tiles are seeded by coordinates, so the world is stable.
 // far: { variants, ring }: tiles `ring` or more tiles away (deep in the haze) use these cheaper variants instead,
-// one per variant, same layout.
+// one per variant, same layout. An item with a `ring` is only drawn in tiles at most that many tiles away.
 class TiledProps {
-  constructor(parent, { tileSize, radius, salt, variants, material, place, far = null }) {
+  constructor(parent, { tileSize, radius, salt, variants, material, place, far = null, capacity = (radius * 2 + 1) ** 2 * 3 }) {
     Object.assign(this, { tileSize, radius, salt, place });
-    const capacity = (radius * 2 + 1) ** 2 * 3;
     const instance = (geo) => {
       const m = new THREE.InstancedMesh(geo, material, capacity);
       m.count = 0;
@@ -158,8 +159,10 @@ class TiledProps {
     for (let tz = cz - this.radius; tz <= cz + this.radius; tz++) {
       for (let tx = cx - this.radius; tx <= cx + this.radius; tx++) {
         const rand = rng(hash2(tx, tz, this.salt));
-        const set = Math.max(Math.abs(tx - cx), Math.abs(tz - cz)) >= this.farRing ? this.farMeshes : this.meshes;
+        const ring = Math.max(Math.abs(tx - cx), Math.abs(tz - cz));
+        const set = ring >= this.farRing ? this.farMeshes : this.meshes;
         for (const item of this.place(rand, tx * this.tileSize, tz * this.tileSize, this.tileSize)) {
+          if (item.ring !== undefined && ring > item.ring) continue;
           const m = set[item.variant];
           matrix.compose(item.position, item.rotation, item.scale);
           m.setMatrixAt(m.count++, matrix);
@@ -173,7 +176,6 @@ class TiledProps {
 }
 
 const yRotation = (rand) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * Math.PI * 2);
-const SPIRES = new Set([5, 6]); // land variants that are spires, avoided sideways rather than climbed over
 
 export class World {
   // def: a scene from scenes.js. dayLength: seconds for a full day; phase: time of day in [0, 1)
@@ -203,15 +205,14 @@ export class World {
     this.meteors = new ShootingStars(this.root);
     this.root.add(this.hemi, this.sun, this.sun.target, this.sky, this.stars, this.far, this.near, this.ocean);
 
-    const { kit, spire, layout } = def;
     const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-    // Props with a sway weight (lollipops, little canes) lean in the wind; each instance and prop has its own phase.
+    // Props with a sway weight (lollipops, little canes) lean in the wind, each instance in its own phase.
     solid.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.time;
-      shader.vertexShader = `attribute float sway;\nattribute float swayPhase;\nuniform float uTime;\n${shader.vertexShader}`.replace(
+      shader.vertexShader = `attribute float sway;\nuniform float uTime;\n${shader.vertexShader}`.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        float ph = uTime * 1.6 + swayPhase;
+        float ph = uTime * 1.6;
         #ifdef USE_INSTANCING
           ph += (instanceMatrix[3].x + instanceMatrix[3].z) * 0.013;
         #endif
@@ -219,6 +220,48 @@ export class World {
         transformed.z += sway * 0.6 * cos(ph * 0.8);`,
       );
     };
+    if (def.ground) this.buildLand(solid);
+    else this.buildIslands(solid);
+    this.cloudMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0xffffff });
+    this.clouds = new TiledProps(this.root, {
+      tileSize: 380, radius: 3, salt: 2, material: this.cloudMaterial,
+      variants: [3, 17, 29].map((seed) => cloudGeometry(seed, def.clouds)),
+      far: { variants: [3, 17, 29].map((seed) => cloudGeometry(seed, def.clouds, 0)), ring: 3 },
+      place(rand, x0, z0, size) {
+        const items = [];
+        const n = 1 + Math.floor(rand() * 3);
+        for (let i = 0; i < n; i++) {
+          const s = 10 + rand() * 18;
+          items.push({
+            variant: Math.floor(rand() * 3),
+            position: new THREE.Vector3(x0 + rand() * size, 90 + rand() * 140, z0 + rand() * size),
+            rotation: yRotation(rand),
+            scale: new THREE.Vector3(s, s * (0.55 + rand() * 0.3), s),
+          });
+        }
+        return items;
+      },
+    });
+    this.applyTimeOfDay();
+  }
+
+  // Land scene: the following terrain mesh, plus props on tiles standing on it.
+  buildLand(solid) {
+    const { ground } = this.def;
+    this.landmass = new Landmass(this.root, ground);
+    const { variants, spires } = ground.props();
+    this.spireVariants = new Set(spires);
+    this.fields = variants.map((geo, i) => (this.spireVariants.has(i) ? null : heightField(geo)));
+    const height = (x, z) => ground.height(x, z);
+    this.land = new TiledProps(this.root, {
+      tileSize: 420, radius: 3, salt: 1, material: solid, variants, capacity: 600,
+      place: (rand, x0, z0, size) => ground.place(rand, x0, z0, size, height),
+    });
+  }
+
+  // Island scene: small and big islands and spires on tiles over open water.
+  buildIslands(solid) {
+    const { kit, spire, layout } = this.def;
     // The outermost ring of tiles (1,260+ units away, mostly fogged) gets islands without trees and props.
     const spires = [spire.build(5, 0), spire.build(9, 1)];
     const landVariants = (props) => [
@@ -226,11 +269,11 @@ export class World {
       islandGeometry(52, kit, { houses: [1, 2], barn: true, fields: 2 }, { props }), // 3: farm
       islandGeometry(67, kit, { houses: [3, 4], barn: false, fields: 1 }, { props }), // 4: village
       ...spires, // 5-6
-      largeIslandGeometry(101, kit, { props }), largeIslandGeometry(202, kit, { props }), // 7-8: big
-      largeIslandGeometry(303, kit, { props, landmark: true }), // 9: big, with the scene's landmark (the candy castle)
+      largeIslandGeometry(101, kit, { props }), largeIslandGeometry(202, kit, { props }), largeIslandGeometry(303, kit, { props }), // 7-9: big
     ];
     const near = landVariants(true);
-    this.fields = near.map((geo, i) => (SPIRES.has(i) ? null : heightField(geo)));
+    this.spireVariants = new Set([5, 6]);
+    this.fields = near.map((geo, i) => (this.spireVariants.has(i) ? null : heightField(geo)));
     const [bigMin, bigMax] = layout.bigRadius;
     this.land = new TiledProps(this.root, {
       tileSize: 420, radius: 3, salt: 1, material: solid,
@@ -268,32 +311,12 @@ export class World {
         return items;
       },
     });
-    this.cloudMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0xffffff });
-    this.clouds = new TiledProps(this.root, {
-      tileSize: 380, radius: 3, salt: 2, material: this.cloudMaterial,
-      variants: [3, 17, 29].map((seed) => cloudGeometry(seed, def.clouds)),
-      far: { variants: [3, 17, 29].map((seed) => cloudGeometry(seed, def.clouds, 0)), ring: 3 },
-      place(rand, x0, z0, size) {
-        const items = [];
-        const n = 1 + Math.floor(rand() * 3);
-        for (let i = 0; i < n; i++) {
-          const s = 10 + rand() * 18;
-          items.push({
-            variant: Math.floor(rand() * 3),
-            position: new THREE.Vector3(x0 + rand() * size, 90 + rand() * 140, z0 + rand() * size),
-            rotation: yRotation(rand),
-            scale: new THREE.Vector3(s, s * (0.55 + rand() * 0.3), s),
-          });
-        }
-        return items;
-      },
-    });
-    this.applyTimeOfDay();
   }
 
-  // Height of the land (world y) at (x, z) from the islands placed around the player; -Infinity over open water.
+  // Height of the land (world y) at (x, z): the terrain (land scenes) and the islands or props placed around the
+  // player; -Infinity over open water in island scenes.
   groundHeight(x, z) {
-    let best = -Infinity;
+    let best = this.landmass ? this.landmass.height(x, z) : -Infinity;
     for (const it of this.land.items) {
       const field = this.fields[it.variant];
       if (!field) continue;
@@ -314,7 +337,7 @@ export class World {
   pushOutOfSpires(p, margin = 5) {
     const { radiusAt } = this.def.spire;
     for (const it of this.land.items) {
-      if (!SPIRES.has(it.variant)) continue;
+      if (!this.spireVariants.has(it.variant)) continue;
       const k = (p.y - it.position.y) / it.scale.y;
       if (k > 1.1) continue;
       const radius = it.scale.x * radiusAt(k) + margin;
@@ -378,6 +401,7 @@ export class World {
     // Moonlight takes over once the sun is below the horizon.
     this.sun.position.copy(focus).addScaledVector(this.sunDir.y > -0.03 ? this.sunDir : this.moonDir, 200);
     this.sun.target.position.copy(focus);
+    this.landmass?.update(focus.x, focus.z);
     this.land.update(focus.x, focus.z);
     this.clouds.update(focus.x, focus.z);
   }

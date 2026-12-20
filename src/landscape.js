@@ -1,5 +1,5 @@
-// Island builders shared by every scene. A scene's `kit` supplies the colours and the props (trees, lollipops...),
-// the layout (hills, villages, fields, forests) is the same everywhere.
+// Island builders for island scenes. A scene's `kit` supplies the colours and the props (trees...); the layout
+// (hills, villages, fields, forests) is the same everywhere. house() is shared with land scenes.
 //
 // kit: {
 //   shore, lowland: colours; hillColor(i, seed): colour of hill i (no randomness, so layouts stay put);
@@ -7,9 +7,7 @@
 //   walls, roofs: colour lists; barn: { wall, roof }; chimney: colour; dots: colours of gumdrops on roof ridges, or null;
 //   crops: four field colours;
 //   smallTree(parts, x, y, z, rand): a tree on a small island (unit space, about 50 world units per unit);
-//   bigTree(parts, x, y, z, rand): a tree on a big island (unit space, BIG_R / BIG_H world units per unit);
-//   bigExtras?(parts, spot, rand, { landmark, props }): landmarks on a big island; spot(r) finds a free place on land
-//   or returns null. landmark: this island gets the scene's special building; props: false when built for far away.
+//   bigTree(parts, x, y, z, rand): a tree on a big island (unit space, BIG_R / BIG_H world units per unit).
 // }
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -19,15 +17,13 @@ import { rng, pick, jitter, part, surfaceHeight, solid } from './geometry.js';
 // world units divided by those, so they match the ones on small islands.
 export const BIG_R = 200;
 export const BIG_H = 85;
-// World units per unit on a small island (instances are 28-73 across).
-export const SMALL_R = 50;
 
 // Box walls (8 triangles, open top and bottom) under a gabled roof with eaves (8), plus an optional chimney (10)
 // and optional gumdrops on the ridge (8 each). The walls run from y0 (sunk into the hill) to y1; the ridge runs
 // along local x. `unit` sizes the eaves, chimney and gumdrops: BUILDING_SCALE suits small islands; big islands
 // pass a smaller one.
 const BUILDING_SCALE = 1.7;
-function house(parts, { x, z, angle, w, d, y0, y1, rh, wall, roof, chimney, chimneyColor, dots = null, unit = BUILDING_SCALE }) {
+export function house(parts, { x, z, angle, w, d, y0, y1, rh, wall, roof, chimney, chimneyColor, dots = null, unit = BUILDING_SCALE }) {
   const m = new THREE.Matrix4().makeRotationY(angle).setPosition(x, 0, z);
   const hx = w / 2, hz = d / 2, ov = 0.008 * unit;
   const ex = hx + ov, ez = hz + ov, yr = y1 + rh;
@@ -189,10 +185,9 @@ function coastDisc(radius, shape, yBottom, yTop, rand) {
   return jitter(g, 0.015, rand);
 }
 
-// A big island: shore rim, lowland, rolling hills, 1-2 villages with fields, landmarks, forests in clusters.
-// props: false leaves out the forests and small landmarks (for far away; same layout otherwise).
-// landmark: this island carries the scene's special building, if its kit has one.
-export function largeIslandGeometry(seed, kit, { props = true, landmark = false } = {}) {
+// A big island: shore rim, lowland, rolling hills, 1-2 villages with fields, forests in clusters.
+// props: false leaves out the forests (for far away; same layout otherwise).
+export function largeIslandGeometry(seed, kit, { props = true } = {}) {
   const rand = rng(seed);
   const shape = coastline(rand);
   const LOWLAND = 0.085;
@@ -258,18 +253,6 @@ export function largeIslandGeometry(seed, kit, { props = true, landmark = false 
     }
   }
 
-  // Landmarks first, so the forests keep clear of them.
-  kit.bigExtras?.(parts, (r) => {
-    for (let attempt = 0; attempt < 40; attempt++) {
-      const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * 0.7;
-      const x = Math.cos(a) * d, z = Math.sin(a) * d;
-      const y = ground(x, z);
-      if (!Number.isFinite(y) || !free(x, z, r)) continue;
-      taken.push({ x, z, r });
-      return { x, y, z };
-    }
-    return null;
-  }, rand, { landmark, props });
   if (!props) return mergeGeometries(parts);
 
   // Forest clusters plus scattered trees.

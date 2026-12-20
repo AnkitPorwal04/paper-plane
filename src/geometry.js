@@ -27,9 +27,8 @@ export function jitter(geo, amount, rand) {
   return geo;
 }
 
-// Prepares a part for merging: non-indexed, one flat colour, only position/normal/color/sway/swayPhase.
-// sway: how far (unit space) a vertex moves in the wind, swayPhase: the prop's own phase; both 0 unless the part
-// was given them (see swayable and placer in scenes.js).
+// Prepares a part for merging: non-indexed, one flat colour, only position/normal/color/sway.
+// sway: how far (unit space) a vertex moves in the wind; 0 unless the part was given one (see swayable in scenes.js).
 export function part(geo, color) {
   const g = geo.index ? geo.toNonIndexed() : geo;
   g.deleteAttribute('uv');
@@ -39,7 +38,6 @@ export function part(geo, color) {
   for (let i = 0; i < colors.length; i += 3) { colors[i] = c.r; colors[i + 1] = c.g; colors[i + 2] = c.b; }
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   if (!g.attributes.sway) g.setAttribute('sway', new THREE.BufferAttribute(new Float32Array(count), 1));
-  if (!g.attributes.swayPhase) g.setAttribute('swayPhase', new THREE.BufferAttribute(new Float32Array(count), 1));
   g.computeVertexNormals();
   return g;
 }

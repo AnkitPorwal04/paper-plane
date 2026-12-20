@@ -3,8 +3,12 @@
 //
 // scene: {
 //   name, looks: compiled day-night keys (see daynight.js),
-//   kit: island colours, hills and props (see landscape.js),
-//   layout: { bigChance: share of tiles holding a big island, bigRadius: [min, max] world units },
+//   either an island world:
+//     kit: island colours, hills and props (see landscape.js),
+//     layout: { bigChance: share of tiles holding a big island, bigRadius: [min, max] world units },
+//   or a land world with lakes (water wherever the ground dips below y = 0):
+//     ground: { height(x, z), color(h, slope, x, z, out), props(): { variants, kinds, spires },
+//               place(rand, x0, z0, size, height): items for one tile, each drawn up to `ring` tiles away },
 //   spire: { build(seed, variant): unit-height geometry; radiusAt(k): its radius at height fraction k, in units of
 //            the instance's x scale (the plane is pushed out of it); scale(rand): instance scale; minScale },
 //   clouds: { colors, puffs: [min, max] }, mountains: { far: [top, bottom], near: [top, bottom] },
@@ -15,8 +19,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { compileKeys } from './daynight.js';
-import { rng, hash2, pick, jitter, part } from './geometry.js';
-import { BIG_R, BIG_H, SMALL_R } from './landscape.js';
+import { rng, pick, jitter, part } from './geometry.js';
+import { BIG_R, BIG_H, house } from './landscape.js';
+import { noise2, fbm, ridged, smoothstep } from './noise.js';
 
 const clamp01 = (k) => Math.max(0, Math.min(1, k));
 
@@ -128,20 +133,9 @@ const CANDY = {
   icing: 0xff8fbf,
 };
 
-// Props are modelled in world units and placed through `t`, which turns them, scales them into the island's
-// unit space (kx horizontally, ky vertically) and moves them to (x, y, z). Sway distances scale with kx, and every
-// part of one prop gets the same sway phase, so the prop leans as one piece.
-const placer = (x, y, z, kx, ky, angle) => (g) => {
-  g.rotateY(angle);
-  g.scale(kx, ky, kx);
-  g.translate(x, y, z);
-  const sway = g.attributes.sway?.array;
-  if (sway) {
-    for (let i = 0; i < sway.length; i++) sway[i] *= kx;
-    g.setAttribute('swayPhase', new THREE.BufferAttribute(new Float32Array(sway.length).fill((x * 37.1 + z * 53.7) % (Math.PI * 2)), 1));
-  }
-  return g;
-};
+// Candy props are modelled in world units at the origin; `t` is a hook applied to each part before merging
+// (identity for props instanced on the land, see propVariant).
+const asIs = (g) => g;
 
 // Lets a prop part sway in the wind: 0 at its base, `amount` world units at height `top` (local y) and above.
 function swayable(g, top, amount) {
@@ -257,14 +251,175 @@ function gumdrop(parts, t, rand, size = 1) {
   parts.push(part(t(g), pick(rand, CANDY.bright)));
 }
 
-// One candy "tree": mostly round lollipops and gumdrops, some swirl lollipops, now and then a little candy cane.
-function candyProp(parts, t, rand, canes) {
-  const kind = rand();
-  if (kind < 0.42) ballLollipop(parts, t, rand);
-  else if (kind < 0.58) swirlLollipop(parts, t, rand);
-  else if (kind < (canes ? 0.9 : 1)) gumdrop(parts, t, rand);
-  else candyCane(parts, t, { height: 8 + rand() * 4, radius: 0.45, hook: 1.4, bands: 3, sides: 5, arcs: 3, colors: pick(rand, CANDY.canes), sway: 0.3 });
+// ---------------------------------------------------------------- candy land: rolling frosting hills, soda lakes
+
+// Height in world units. Rolling land around y = 24, ridged mountain ranges where a broad mask allows them (peaks up
+// to ~120), and lake basins dug below the water (y = 0) over about 13% of the land.
+function candyHeight(x, z) {
+  const rolling = fbm(x / 650, z / 650, 4, 1);
+  const crest = ridged(x / 520, z / 520, 4, 7);
+  const range = smoothstep(-0.05, 0.45, fbm(x / 1700, z / 1700, 2, 13));
+  const lake = smoothstep(0.18, 0.42, fbm(x / 1000, z / 1000, 3, 29));
+  return 24 + rolling * 16 + range * crest * 95 - lake * 58;
 }
+
+const LAND = Object.fromEntries(Object.entries({
+  cookie: 0xd9a05b, mint: 0xbff3dc, vanilla: 0xfff0d8, pink: 0xffb0cf, lavender: 0xd2b8f5, icing: 0xfffaf6, berry: 0xf08bb0,
+}).map(([k, v]) => [k, new THREE.Color(v)]));
+
+// Mint and vanilla frosting in patches on the lowland, pink higher up, lavender on the mountains, white icing caps on
+// the peaks, deeper berry pink on steep faces, cookie beaches along the lakes.
+function candyColor(h, slope, x, z, out) {
+  out.copy(noise2(x / 300, z / 300, 5) > 0.1 ? LAND.vanilla : LAND.mint);
+  out.lerp(LAND.pink, smoothstep(30, 48, h));
+  out.lerp(LAND.lavender, smoothstep(60, 78, h));
+  out.lerp(LAND.icing, smoothstep(88, 98, h));
+  out.lerp(LAND.berry, smoothstep(0.9, 1.6, slope) * 0.55);
+  out.lerp(LAND.cookie, 1 - smoothstep(2, 6, h));
+  return out;
+}
+
+// One prop variant, normalised to unit space by `size` world units (instances are scaled back up), with its sway
+// distances normalised the same way.
+function propVariant(size, build) {
+  const parts = [];
+  build(parts);
+  const g = mergeGeometries(parts);
+  g.scale(1 / size, 1 / size, 1 / size);
+  const sway = g.attributes.sway.array;
+  for (let i = 0; i < sway.length; i++) sway[i] /= size;
+  return g;
+}
+
+const PROP = 20; // world units per unit for small props and houses
+const LANDMARK = 40; // for castles and giant lollipops
+
+// The prop variants: geometries plus, per kind, the variant indexes; spires are the giant candy canes.
+function candyProps() {
+  const variants = [];
+  const kinds = {};
+  const add = (kind, geo) => { (kinds[kind] ??= []).push(variants.length); variants.push(geo); };
+  for (const seed of [1, 2, 3, 4]) add('ball', propVariant(PROP, (p) => ballLollipop(p, asIs, rng(seed))));
+  for (const seed of [5, 6, 7]) add('swirl', propVariant(PROP, (p) => swirlLollipop(p, asIs, rng(seed))));
+  for (const seed of [8, 9, 10]) add('gumdrop', propVariant(PROP, (p) => gumdrop(p, asIs, rng(seed))));
+  add('cane', propVariant(PROP, (p) => candyCane(p, asIs, { height: 10, radius: 0.45, hook: 1.4, bands: 3, sides: 5, arcs: 3, colors: CANDY.canes[0], sway: 0.3 })));
+  const WALLS = [0xb8733f, 0xa9652f, 0xc4844f], ROOFS = [0xfffbf7, 0xffe2ee, 0xfffbf7];
+  for (let i = 0; i < 3; i++) {
+    add('house', propVariant(PROP, (p) => house(p, {
+      x: 0, z: 0, angle: 0, w: 9 + i, d: 7.5, y0: -2, y1: 6, rh: 4.5, wall: WALLS[i], roof: ROOFS[i],
+      chimney: i === 1 ? 0 : 1, chimneyColor: 0xff8db5, dots: [CANDY.bright[i], CANDY.bright[i + 3]], unit: 75,
+    })));
+  }
+  add('castle', propVariant(LANDMARK, (p) => castle(p, asIs, rng(11))));
+  for (const seed of [12, 13]) add('giant', propVariant(LANDMARK, (p) => swirlLollipop(p, asIs, rng(seed), 3.4, 12, 3)));
+  add('spire', candy.spire.build(5, 0));
+  add('spire', candy.spire.build(9, 1));
+  return { variants, kinds, spires: kinds.spire };
+}
+
+const yTurn = (rand) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * Math.PI * 2);
+
+// Lays out one tile: maybe a castle on flat ground, maybe a gingerbread village, maybe a giant lollipop or a candy-cane
+// spire, and lollipop forests. Nothing stands in a lake. `ring`: small props show within 1 tile of the player,
+// houses within 2, landmarks always.
+function candyPlace(rand, x0, z0, size, height) {
+  const { kinds } = candyKinds;
+  const items = [];
+  const taken = [];
+  const free = (x, z, r) => !taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + r);
+  const inTile = (margin) => [x0 + margin + rand() * (size - 2 * margin), z0 + margin + rand() * (size - 2 * margin)];
+  // Lowest and highest ground on a circle of radius r (and its centre).
+  const span = (x, z, r) => {
+    let lo = height(x, z), hi = lo;
+    for (let k = 0; k < 8; k++) {
+      const h = height(x + Math.cos(k * 0.785) * r, z + Math.sin(k * 0.785) * r);
+      lo = Math.min(lo, h);
+      hi = Math.max(hi, h);
+    }
+    return { lo, hi };
+  };
+  const put = (kind, x, y, z, scale, ring) => {
+    items.push({ variant: pick(rand, kinds[kind]), position: new THREE.Vector3(x, y, z), rotation: yTurn(rand), scale, ring });
+  };
+  const uniform = (s) => new THREE.Vector3(s, s, s);
+
+  if (rand() < 0.12) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const [x, z] = inTile(60);
+      const s = span(x, z, 40);
+      if (s.lo < 4 || s.hi - s.lo > 7) continue;
+      put('castle', x, s.lo - 1, z, uniform(LANDMARK), 3);
+      taken.push({ x, z, r: 48 });
+      break;
+    }
+  }
+  if (rand() < 0.4) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const [cx, cz] = inTile(70);
+      const s = span(cx, cz, 30);
+      if (s.lo < 4 || s.hi - s.lo > 12 || !free(cx, cz, 50)) continue;
+      const houses = 4 + Math.floor(rand() * 4);
+      for (let i = 0; i < houses; i++) {
+        const a = rand() * Math.PI * 2, d = 12 + rand() * 40;
+        const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+        const h = span(x, z, 6);
+        if (h.lo < 3 || h.hi - h.lo > 4 || !free(x, z, 9)) continue;
+        put('house', x, h.lo - 0.5, z, uniform(PROP * (0.9 + rand() * 0.2)), 2);
+        taken.push({ x, z, r: 9 });
+      }
+      break;
+    }
+  }
+  if (rand() < 0.35) {
+    const [x, z] = inTile(30);
+    const h = height(x, z);
+    if (h > 4 && free(x, z, 20)) {
+      put('giant', x, h - 1, z, uniform(LANDMARK * (0.9 + rand() * 0.2)), 3);
+      taken.push({ x, z, r: 20 });
+    }
+  }
+  if (rand() < 0.25) {
+    const [x, z] = inTile(30);
+    const h = height(x, z);
+    if (h > 2 && free(x, z, 15)) {
+      put('spire', x, h - 2, z, candy.spire.scale(rand), 3);
+      taken.push({ x, z, r: 15 });
+    }
+  }
+  const tree = (x, z) => {
+    const h = height(x, z);
+    const pickKind = rand();
+    if (h < 3 || !free(x, z, 4)) return;
+    const kind = pickKind < 0.45 ? 'ball' : pickKind < 0.65 ? 'swirl' : pickKind < 0.95 ? 'gumdrop' : 'cane';
+    put(kind, x, h - 0.8, z, uniform(PROP * (0.85 + rand() * 0.35)), 1);
+  };
+  const clusters = 2 + Math.floor(rand() * 3);
+  for (let c = 0; c < clusters; c++) {
+    const [cx, cz] = inTile(40);
+    const n = 8 + Math.floor(rand() * 9);
+    for (let i = 0; i < n; i++) {
+      const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * 70;
+      tree(cx + Math.cos(a) * d, cz + Math.sin(a) * d);
+    }
+  }
+  for (let i = 0; i < 8; i++) tree(...inTile(10));
+  return items;
+}
+
+// Variant indexes only (no geometry), for placement outside a World (and tests).
+const candyKinds = {
+  get kinds() {
+    if (!this.cache) {
+      const k = {};
+      let i = 0;
+      for (const [kind, n] of [['ball', 4], ['swirl', 3], ['gumdrop', 3], ['cane', 1], ['house', 3], ['castle', 1], ['giant', 2], ['spire', 2]]) {
+        k[kind] = Array.from({ length: n }, () => i++);
+      }
+      this.cache = k;
+    }
+    return this.cache;
+  },
+};
 
 // A donut ring: golden dough, pink icing on both faces, sprinkles.
 function donutGeometry() {
@@ -312,48 +467,7 @@ const candy = {
       hazeFar: 0xf4dcf0, hazeNear: 0xead0f0, cloud: 0xffd0e4, cloudI: 0.5, stars: 0, moon: 0,
     },
   ]),
-  kit: {
-    shore: CANDY.cookie,
-    lowland: 0xc8f8e2,
-    hillColor: (i, seed) => CANDY.hills[hash2(seed, i, 7) % CANDY.hills.length],
-    hillJitter: 0.07,
-    hills: { count: [4, 6], height: [20, 62] },
-    walls: [0xb8733f, 0xa9652f, 0xc4844f, 0x9e5b2c],
-    roofs: [0xfffbf7, 0xffe2ee, 0xfffbf7],
-    barn: { wall: 0x8f4f28, roof: 0xfffbf7 },
-    chimney: 0xff8db5,
-    dots: CANDY.bright,
-    crops: [0xff9cc4, 0xfffaf5, 0xa9ead0, 0xffe39a],
-    smallTree(parts, x, y, z, rand) {
-      candyProp(parts, placer(x, y - 0.01, z, 1 / SMALL_R, 1 / SMALL_R, rand() * Math.PI * 2), rand, true);
-    },
-    // Candy props cost ~5x a pine cone, so big islands keep under half of the trees' spots.
-    bigTree(parts, x, y, z, rand) {
-      if (rand() > 0.45) return;
-      candyProp(parts, placer(x, y - 0.004, z, 1 / BIG_R, 1 / BIG_H, rand() * Math.PI * 2), rand, false);
-    },
-    // The landmark island gets a castle (also far away); then two or three giant swirl lollipops, sometimes a giant cane.
-    bigExtras(parts, spot, rand, { landmark, props }) {
-      if (landmark) {
-        const s = spot(0.2);
-        if (s) castle(parts, placer(s.x, s.y, s.z, 1 / BIG_R, 1 / BIG_H, rand() * Math.PI * 2), rand);
-      }
-      if (!props) return;
-      const n = 2 + Math.floor(rand() * 2);
-      for (let i = 0; i < n; i++) {
-        const s = spot(0.05);
-        if (!s) continue;
-        const t = placer(s.x, s.y - 0.004, s.z, 1 / BIG_R, 1 / BIG_H, rand() * Math.PI * 2);
-        if (i === 0 && rand() < 0.5) {
-          candyCane(parts, t, { height: 32 + rand() * 10, radius: 1.6, hook: 4.5, bands: 6, sides: 6, colors: pick(rand, CANDY.canes), sway: 0.8 });
-        } else {
-          swirlLollipop(parts, t, rand, 3 + rand() * 0.8, 12, 3);
-        }
-      }
-    },
-  },
-  // More land than sea: twice the big islands of the Islands scene, a little larger.
-  layout: { bigChance: 0.45, bigRadius: [170, 290] },
+  ground: { height: candyHeight, color: candyColor, props: candyProps, place: candyPlace },
   spire: {
     // A giant candy cane, 1 unit tall: shaft radius 0.065 up to 0.765, hook reaching 0.405 out from the shaft.
     build(seed, variant) {
@@ -368,7 +482,7 @@ const candy = {
     },
     minScale: 50,
   },
-  clouds: { colors: [0xffb8d9, 0xffd1e6, 0xfff0f6], puffs: [5, 8] },
+  clouds: { colors: [0xffb8d9, 0xffd1e6, 0xfff0f6], puffs: [4, 6] },
   mountains: { far: [0xf0c0e0, 0xffd6e8], near: [0xc8a8e8, 0xf6c6de] },
   rings: {
     geometry: donutGeometry,
