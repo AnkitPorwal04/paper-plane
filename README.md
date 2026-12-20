@@ -1,0 +1,45 @@
+# Paper Plane
+
+A calm free-flight game for LG webOS TVs: glide a paper plane over a low-poly archipelago by tilting the Magic Remote. No score, no timer; golden rings are there to fly through if you feel like it.
+
+Built with three.js, bundled into a single classic script by esbuild and packaged as a webOS web app. Developed on an LG OLED65G36LA (G3) running webOS 11.2 (Chrome 132, Mali-G52 GPU).
+
+## Features
+
+- Magic Remote motion controls: roll to bank and turn, tip up or down to climb or dive, wheel for speed, OK to re-centre, Back to pause. Up/Down can be inverted from the menu.
+- Endless world: islands, big islands with villages, forests and fields, rock spires, clouds and small bird flocks.
+- 10-minute day-night cycle with a moving sun, twilight colours, stars, a moon and the occasional shooting star.
+- Generative calm music, speed-following wind and a ring chime (Web Audio, no files). Music and sounds can be switched off.
+- Terrain avoidance: the plane climbs over land ahead and slides around spires.
+- Mouse or arrow keys work in a desktop browser.
+
+## Develop
+
+```sh
+npm install
+npm test            # node --test tests/
+npm run serve       # build and serve dist/ on http://localhost:5173 (add ?debug for fps and draw calls)
+```
+
+Testing helpers in the browser: `?day=<seconds>` sets the day length, `?phase=<0..1>` the time of day (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight), `?aa=0` turns antialiasing off.
+
+## Deploy to the TV
+
+The TV is rooted with Homebrew Channel, whose root SSH (port 22) is used for installing; `ares-install` cannot run its commands over that sshd.
+
+```sh
+npm run deploy      # package with ares-package, install over root SSH, relaunch
+```
+
+`scripts/install-tv.sh` reads `TV` (default `192.168.0.50`) and `TV_PASSWORD` (default: Homebrew Channel's default root password, which works until SSH keys are provisioned). It runs `luna-send` with `ssh -tt`, because `luna-send` only answers when it has a terminal.
+
+Dev builds report fps, draw calls and input state every 5 s to a collector on this machine's LAN address. Run `npm run collector` to receive them in `results/`; set `COLLECTOR=` (empty) when building to turn telemetry off.
+
+## Things learned on the G3
+
+- The Magic Remote's motion sensor (`luna://com.webos.service.mrcu`, `sensor2/getSensorEventData`) only works in a packaged app with `requiredACG: ["mrcu.query", "mrcu.operation"]`.
+- Subscribing while the remote sleeps fails with error 1003 "Magic Remote is not Ready": subscribe once `getSensorState` reports `isAlive`.
+- Readings only flow while the remote is in pointer mode. A pointer hidden with `webOSSystem.setCursor(<blank image>)` still counts; one hidden by inactivity does not.
+- In pointer mode the OK button arrives as a mouse click, otherwise as Enter (keyCode 13).
+- Tilt comes from the gravity vector: pitch up is `asin(g.y / |g|)`, roll right is `atan2(-g.x, g.z)`.
+- Budget: about 1,000 draw calls or 80k triangles hold 60 fps; the GPU is fill-rate bound, so full-screen shader work costs most.
