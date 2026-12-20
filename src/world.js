@@ -301,8 +301,11 @@ function skyDome() {
         vec3 col = d.y > 0.0 ? mix(horizon, zenith, pow(d.y, 0.5)) : mix(horizon, below, pow(-d.y, 0.35));
         float s = max(dot(d, sunDir), 0.0);
         col += sunColor * (pow(s, 900.0) * 3.0 + pow(s, 40.0) * 0.35 + pow(s, 6.0) * 0.18);
-        float m = max(dot(d, moonDir), 0.0);
-        col += vec3(0.85, 0.9, 1.0) * moonLevel * (smoothstep(0.9993, 0.9996, m) * 0.9 + pow(m, 60.0) * 0.12);
+        // Uniform branch: the TV's GPU is fill-bound, so skip the moon on every pixel while it's down.
+        if (moonLevel > 0.001) {
+          float m = max(dot(d, moonDir), 0.0);
+          col += vec3(0.85, 0.9, 1.0) * moonLevel * (smoothstep(0.9993, 0.9996, m) * 0.9 + pow(m, 60.0) * 0.12);
+        }
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,
@@ -532,7 +535,12 @@ export class World {
   update(dt, camera, focus) {
     this.time.value += dt;
     this.phase = (this.phase + dt / this.dayLength) % 1;
-    this.applyTimeOfDay();
+    // The look changes slowly; ten updates a second are enough.
+    this.lookAge = (this.lookAge ?? Infinity) + dt;
+    if (this.lookAge >= 0.1) {
+      this.lookAge = 0;
+      this.applyTimeOfDay();
+    }
     const { x, z } = camera.position;
     this.sky.position.copy(camera.position);
     this.stars.position.copy(camera.position);
