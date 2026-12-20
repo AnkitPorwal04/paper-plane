@@ -52,6 +52,7 @@ const collector = process.env.COLLECTOR ?? (lanAddress() ? `http://${lanAddress(
 fs.rmSync('dist', { recursive: true, force: true });
 fs.cpSync('static', 'dist', { recursive: true });
 fs.writeFileSync('dist/icon.png', png(80, 80, icon));
+fs.writeFileSync('dist/cursor_blank.png', png(32, 32, () => [0, 0, 0, 0]));
 await esbuild.build({
   entryPoints: ['src/main.js'],
   bundle: true,

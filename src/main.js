@@ -71,7 +71,15 @@ const MENUS = {
   pause: () => ({ title: 'Paused', subtitle: '', buttons: [['Resume', resume], [pitchLabel(), togglePitch], ['Quit', exitApp]] }),
 };
 
+// While flying the pointer is hidden with a transparent cursor image (LG's MrcuSensor sample does the same);
+// the remote stays in pointer mode, so motion readings keep coming. Menus bring the pointer back for clicking.
+function setCursorHidden(hidden) {
+  document.body.style.cursor = hidden ? 'none' : '';
+  window.webOSSystem?.setCursor?.(hidden ? './cursor_blank.png' : 'default');
+}
+
 function showMenu(name) {
+  setCursorHidden(false);
   const m = MENUS[name]();
   $('title').textContent = m.title;
   $('subtitle').textContent = m.subtitle;
@@ -88,6 +96,7 @@ function showMenu(name) {
   box.firstChild.focus();
 }
 function hideMenu() {
+  setCursorHidden(true);
   $('overlay').classList.remove('show');
   document.activeElement?.blur();
 }
