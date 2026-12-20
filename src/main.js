@@ -5,6 +5,7 @@ import { createPlaneMesh, Trails } from './plane.js';
 import { Rings } from './rings.js';
 import { Input } from './input.js';
 import { FLIGHT, createFlightState, stepFlight } from './flight.js';
+import { SoundScape } from './audio.js';
 
 const launch = JSON.parse(window.webOSSystem?.launchParams || window.PalmSystem?.launchParams || '{}');
 const query = new URLSearchParams(location.search);
@@ -48,6 +49,11 @@ const trails = new Trails(scene);
 const rings = new Rings(scene);
 const input = new Input({ invertPitch: localStorage.getItem('invertPitch') === '1' });
 input.motion.start();
+const sound = new SoundScape();
+sound.start();
+// Browsers only allow audio after a click or key press; the first one starts it.
+addEventListener('mousedown', () => sound.start());
+addEventListener('keydown', () => sound.start());
 
 const flight = createFlightState();
 const AUTOPILOT = { bank: 0.22, pitch: 0, throttle: 0.35 };
@@ -61,14 +67,32 @@ function togglePitch(button) {
   localStorage.setItem('invertPitch', input.invertPitch ? '1' : '0');
   button.textContent = pitchLabel();
 }
+const musicLabel = () => `Music: ${sound.musicOn ? 'On' : 'Off'}`;
+const soundsLabel = () => `Sounds: ${sound.soundsOn ? 'On' : 'Off'}`;
+function toggleMusic(button) {
+  sound.setMusic(!sound.musicOn);
+  button.textContent = musicLabel();
+}
+function toggleSounds(button) {
+  sound.setSounds(!sound.soundsOn);
+  button.textContent = soundsLabel();
+}
 function exitApp() {
   input.motion.stop();
   if (window.webOS?.platformBack) window.webOS.platformBack();
   else window.close();
 }
 const MENUS = {
-  title: () => ({ title: 'Paper Plane', subtitle: 'Fly anywhere. Golden rings are there if you feel like it.', buttons: [['Fly', start], [pitchLabel(), togglePitch]] }),
-  pause: () => ({ title: 'Paused', subtitle: '', buttons: [['Resume', resume], [pitchLabel(), togglePitch], ['Quit', exitApp]] }),
+  title: () => ({
+    title: 'Paper Plane',
+    subtitle: 'Fly anywhere. Golden rings are there if you feel like it.',
+    buttons: [['Fly', start], [pitchLabel(), togglePitch], [musicLabel(), toggleMusic], [soundsLabel(), toggleSounds]],
+  }),
+  pause: () => ({
+    title: 'Paused',
+    subtitle: '',
+    buttons: [['Resume', resume], [pitchLabel(), togglePitch], [musicLabel(), toggleMusic], [soundsLabel(), toggleSounds], ['Quit', exitApp]],
+  }),
 };
 
 // While flying the pointer is hidden with a transparent cursor image (LG's MrcuSensor sample does the same);
@@ -152,8 +176,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     if (state === 'play') pause();
     input.motion.stop();
+    sound.suspend();
   } else {
     input.motion.start();
+    sound.start();
   }
 });
 
@@ -213,7 +239,8 @@ function frame(now) {
   plane.position.set(flight.x, flight.y, flight.z);
   plane.rotation.set(flight.pitch, flight.heading, -flight.bank, 'YXZ');
 
-  if (state === 'play') rings.update(plane.position, dt, now / 1000);
+  if (state === 'play' && rings.update(plane.position, dt, now / 1000)) sound.chime();
+  sound.wind((flight.speed - FLIGHT.minSpeed) / (FLIGHT.maxSpeed - FLIGHT.minSpeed), Math.abs(flight.bank) / FLIGHT.maxBank, state !== 'pause');
 
   trails.update(plane);
   placeCamera(dt);
@@ -236,7 +263,7 @@ setInterval(() => report('status', {
   bank: +input.bank.toFixed(2), pitch: +input.pitch.toFixed(2), throttle: +input.throttle.toFixed(2),
 }), 5000);
 
-if (debug) window.__game = { flight, rings, input, camera, state: () => ({ state }) };
+if (debug) window.__game = { flight, rings, input, camera, sound, state: () => ({ state }) };
 report('launch', { launch, ua: navigator.userAgent, antialias });
 placeCamera(0);
 showMenu('title');
