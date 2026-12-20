@@ -1,0 +1,290 @@
+// Island builders shared by every scene. A scene's `kit` supplies the colours and the props (trees, lollipops...),
+// the layout (hills, villages, fields, forests) is the same everywhere.
+//
+// kit: {
+//   shore, lowland: colours; hillColor(i, seed): colour of hill i (no randomness, so layouts stay put);
+//   hillJitter: how lumpy small-island hills are;
+//   walls, roofs: colour lists; barn: { wall, roof }; chimney: colour; dots: colours of gumdrops on roof ridges, or null;
+//   crops: four field colours;
+//   smallTree(parts, x, y, z, rand): a tree on a small island (unit space, about 50 world units per unit);
+//   bigTree(parts, x, y, z, rand): a tree on a big island (unit space, BIG_R / BIG_H world units per unit);
+//   bigExtras?(parts, spot, rand): landmarks on a big island; spot(r) finds a free place on land or returns null.
+// }
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { rng, pick, jitter, part, surfaceHeight, solid } from './geometry.js';
+
+// Big islands are instanced at about BIG_R horizontally and BIG_H vertically (see World). Their props are sized in
+// world units divided by those, so they match the ones on small islands.
+export const BIG_R = 200;
+export const BIG_H = 85;
+// World units per unit on a small island (instances are 28-73 across).
+export const SMALL_R = 50;
+
+// Box walls (8 triangles, open top and bottom) under a gabled roof with eaves (8), plus an optional chimney (10)
+// and optional gumdrops on the ridge (8 each). The walls run from y0 (sunk into the hill) to y1; the ridge runs
+// along local x. `unit` sizes the eaves, chimney and gumdrops: BUILDING_SCALE suits small islands; big islands
+// pass a smaller one.
+const BUILDING_SCALE = 1.7;
+function house(parts, { x, z, angle, w, d, y0, y1, rh, wall, roof, chimney, chimneyColor, dots = null, unit = BUILDING_SCALE }) {
+  const m = new THREE.Matrix4().makeRotationY(angle).setPosition(x, 0, z);
+  const hx = w / 2, hz = d / 2, ov = 0.008 * unit;
+  const ex = hx + ov, ez = hz + ov, yr = y1 + rh;
+  parts.push(solid([
+    [[-hx, y0, -hz], [hx, y0, -hz], [hx, y1, -hz], [-hx, y1, -hz]],
+    [[-hx, y0, hz], [hx, y0, hz], [hx, y1, hz], [-hx, y1, hz]],
+    [[-hx, y0, -hz], [-hx, y0, hz], [-hx, y1, hz], [-hx, y1, -hz]],
+    [[hx, y0, -hz], [hx, y0, hz], [hx, y1, hz], [hx, y1, -hz]],
+  ], [0, (y0 + y1) / 2, 0], m, wall));
+  parts.push(solid([
+    [[-ex, y1, -ez], [ex, y1, -ez], [ex, yr, 0], [-ex, yr, 0]],
+    [[-ex, y1, ez], [ex, y1, ez], [ex, yr, 0], [-ex, yr, 0]],
+    [[-ex, y1, -ez], [-ex, y1, ez], [-ex, yr, 0]],
+    [[ex, y1, -ez], [ex, y1, ez], [ex, yr, 0]],
+    [[-ex, y1, -ez], [ex, y1, -ez], [ex, y1, ez], [-ex, y1, ez]],
+  ], [0, y1 + rh / 3, 0], m, roof));
+  if (chimney) {
+    const cx = w * 0.25 * chimney, cz = d * 0.22, s = 0.0105 * unit, b = y1 + rh * 0.25, t = yr + 0.012 * unit;
+    parts.push(solid([
+      [[cx - s, b, cz - s], [cx + s, b, cz - s], [cx + s, t, cz - s], [cx - s, t, cz - s]],
+      [[cx - s, b, cz + s], [cx + s, b, cz + s], [cx + s, t, cz + s], [cx - s, t, cz + s]],
+      [[cx - s, b, cz - s], [cx - s, b, cz + s], [cx - s, t, cz + s], [cx - s, t, cz - s]],
+      [[cx + s, b, cz - s], [cx + s, b, cz + s], [cx + s, t, cz + s], [cx + s, t, cz - s]],
+      [[cx - s, t, cz - s], [cx + s, t, cz - s], [cx + s, t, cz + s], [cx - s, t, cz + s]],
+    ], [cx, (b + t) / 2, cz], m, chimneyColor));
+  }
+  if (dots) {
+    const s = 0.012 * unit;
+    dots.forEach((color, i) => {
+      const g = new THREE.OctahedronGeometry(s, 0);
+      g.scale(1, 1.3, 1);
+      g.translate((((i + 1) / (dots.length + 1)) * 2 - 1) * hx * 0.8, yr + s, 0);
+      g.applyMatrix4(m);
+      parts.push(part(g, color));
+    });
+  }
+}
+
+// A rectangle of farmland draped over the hill: parallel strips of alternating crops, 12 triangles.
+function field(parts, ground, { x, z, angle, a, b, colors }) {
+  const strips = 3, rows = 2;
+  const m = new THREE.Matrix4().makeRotationY(angle).setPosition(x, 0, z);
+  const at = (u, v) => new THREE.Vector3(-a + (2 * a * u) / strips, 0, -b + (2 * b * v) / rows).applyMatrix4(m);
+  // Lift each corner to the highest ground nearby, so the flat quads stay above the faceted hill.
+  const grid = [];
+  for (let j = 0; j <= rows; j++) {
+    for (let i = 0; i <= strips; i++) {
+      const p = at(i, j);
+      let y = ground(p.x, p.z);
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) y = Math.max(y, ground(p.x + dx * 0.03, p.z + dz * 0.03));
+      p.y = y + 0.012;
+      grid.push(p);
+    }
+  }
+  for (let i = 0; i < strips; i++) {
+    const out = [];
+    for (let j = 0; j < rows; j++) {
+      const p00 = grid[j * (strips + 1) + i], p10 = grid[j * (strips + 1) + i + 1];
+      const p01 = grid[(j + 1) * (strips + 1) + i], p11 = grid[(j + 1) * (strips + 1) + i + 1];
+      out.push(p00, p01, p10, p10, p01, p11);
+    }
+    const g = new THREE.BufferGeometry().setFromPoints(out);
+    parts.push(part(g, colors[i % colors.length]));
+  }
+}
+
+const cropColors = (kit, k) => [kit.crops[k], kit.crops[(k + 1) % 4], kit.crops[(k + 2) % 4]];
+const ridgeDots = (kit, rand) => (kit.dots ? [pick(rand, kit.dots), pick(rand, kit.dots)] : null);
+
+// Lays out a farm or village on the hill with its own random stream (so the island itself is unchanged by it).
+// Returns the occupied circles ({ x, z, r }) the trees must keep clear of.
+function settle(parts, ground, seed, { houses, barn, fields }, kit) {
+  const rand = rng(seed + 1000);
+  const taken = [];
+  const rotated = (x, z, angle, hx, hz) => [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz], [0, 0]].map(([lx, lz]) => {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    return [x + c * lx + s * lz, z - s * lx + c * lz];
+  });
+  // Finds a spot for a footprint of half-sizes (hx, hz): clear of earlier buildings, on the grass, not too steep.
+  const spot = (hx, hz, maxSlope) => {
+    const radius = Math.hypot(hx, hz) + 0.015;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const a = rand() * Math.PI * 2, rr = 0.06 + rand() * 0.42;
+      const x = Math.cos(a) * rr, z = Math.sin(a) * rr, angle = rand() * Math.PI * 2;
+      if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + radius + 0.02)) continue;
+      const ys = rotated(x, z, angle, hx, hz).map(([px, pz]) => (Math.hypot(px, pz) < 0.6 ? ground(px, pz) : -Infinity));
+      if (ys.some((y) => !Number.isFinite(y)) || Math.max(...ys) - Math.min(...ys) > maxSlope) continue;
+      taken.push({ x, z, r: radius });
+      return { x, z, angle, y0: Math.min(...ys) - 0.015, top: Math.max(...ys) };
+    }
+    return null;
+  };
+  const build = (w, d, wh, rh, wall, roof, chimney) => {
+    const k = BUILDING_SCALE;
+    w *= k; d *= k; wh *= k; rh *= k;
+    const s = spot(w / 2, d / 2, 0.09);
+    if (s) {
+      house(parts, {
+        x: s.x, z: s.z, angle: s.angle, w, d, y0: s.y0, y1: s.top + wh, rh, wall, roof, chimney,
+        chimneyColor: kit.chimney, dots: ridgeDots(kit, rand),
+      });
+    }
+  };
+  if (barn) build(0.13, 0.08, 0.05, 0.045, kit.barn.wall, kit.barn.roof, 0);
+  const count = houses[0] + Math.floor(rand() * (houses[1] - houses[0] + 1));
+  for (let i = 0; i < count; i++) {
+    build(0.07 + rand() * 0.03, 0.05 + rand() * 0.02, 0.035 + rand() * 0.01, 0.03 + rand() * 0.01,
+      pick(rand, kit.walls), pick(rand, kit.roofs), rand() < 0.65 ? (rand() < 0.5 ? 1 : -1) : 0);
+  }
+  for (let i = 0; i < fields; i++) {
+    const a = 0.09 + rand() * 0.03, b = 0.07 + rand() * 0.03;
+    const s = spot(a, b, 1);
+    if (!s) continue;
+    field(parts, ground, { x: s.x, z: s.z, angle: s.angle, a, b, colors: cropColors(kit, Math.floor(rand() * 4)) });
+  }
+  return taken;
+}
+
+// A small island: shore ring, one hill, trees. `settlement` ({ houses: [min, max], barn, fields }) adds a farm or
+// village; omitted, a wild one with only trees.
+export function islandGeometry(seed, kit, settlement = null) {
+  const rand = rng(seed);
+  const parts = [part(jitter(new THREE.CylinderGeometry(1.12, 1.3, 0.3, 11), 0.1, rand), kit.shore)];
+  const hillY = 0.35 + rand() * 0.35;
+  const hill = new THREE.IcosahedronGeometry(1, 1);
+  hill.scale(0.95, hillY, 0.95);
+  const hillPart = part(jitter(hill, kit.hillJitter, rand), kit.hillColor(0, seed));
+  parts.push(hillPart);
+  const taken = settlement ? settle(parts, surfaceHeight(hillPart), seed, settlement, kit) : [];
+  const trees = 4 + Math.floor(rand() * 6);
+  for (let i = 0; i < trees; i++) {
+    const a = rand() * Math.PI * 2;
+    const r = Math.sqrt(rand()) * 0.65;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + 0.1)) continue;
+    const y = hillY * Math.sqrt(Math.max(0, 1 - (r / 0.95) ** 2)) - 0.04;
+    kit.smallTree(parts, x, y, z, rand);
+  }
+  return mergeGeometries(parts);
+}
+
+// An irregular coastline: radius multiplier by angle.
+function coastline(rand) {
+  const p = [rand() * 6, rand() * 6, rand() * 6];
+  return (a) => 1 + 0.16 * Math.sin(3 * a + p[0]) + 0.08 * Math.sin(5 * a + p[1]) + 0.05 * Math.sin(9 * a + p[2]);
+}
+
+function coastDisc(radius, shape, yBottom, yTop, rand) {
+  const g = new THREE.CylinderGeometry(radius, radius * 1.06, yTop - yBottom, 28);
+  g.translate(0, (yTop + yBottom) / 2, 0);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const f = shape(Math.atan2(p.getZ(i), p.getX(i)));
+    p.setX(i, p.getX(i) * f);
+    p.setZ(i, p.getZ(i) * f);
+  }
+  return jitter(g, 0.015, rand);
+}
+
+// A big island: shore rim, lowland, 3-5 rolling hills, 1-2 villages with fields, forests in clusters.
+export function largeIslandGeometry(seed, kit) {
+  const rand = rng(seed);
+  const shape = coastline(rand);
+  const LOWLAND = 0.085;
+  const parts = [
+    part(coastDisc(1, shape, -0.1, 0.05, rand), kit.shore),
+    part(coastDisc(0.88, shape, 0, LOWLAND, rand), kit.lowland),
+  ];
+  const hills = [];
+  const hillCount = 3 + Math.floor(rand() * 3);
+  for (let i = 0; i < hillCount; i++) {
+    const a = rand() * Math.PI * 2;
+    const d = rand() * 0.45 * shape(a);
+    const r = 0.2 + rand() * 0.22;
+    const top = (14 + rand() * 34) / BIG_H;
+    const g = new THREE.IcosahedronGeometry(r, 1);
+    g.scale(1, top / r, 1);
+    g.translate(Math.cos(a) * d, LOWLAND * 0.5, Math.sin(a) * d);
+    hills.push(part(jitter(g, 0.03, rand), kit.hillColor(i + 1, seed)));
+  }
+  const hillGeo = mergeGeometries(hills);
+  parts.push(hillGeo);
+  const onHill = surfaceHeight(hillGeo);
+  const onLand = (x, z) => Math.hypot(x, z) < 0.84 * shape(Math.atan2(z, x));
+  const ground = (x, z) => Math.max(onHill(x, z), onLand(x, z) ? LOWLAND : -Infinity);
+  const taken = [];
+  const free = (x, z, r) => !taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + r);
+
+  // Villages on the flat lowland, each with fields around it.
+  const villages = 1 + Math.floor(rand() * 2);
+  for (let v = 0; v < villages; v++) {
+    let centre = null;
+    for (let attempt = 0; attempt < 60 && !centre; attempt++) {
+      const a = rand() * Math.PI * 2, d = rand() * 0.6;
+      const x = Math.cos(a) * d, z = Math.sin(a) * d;
+      if (onLand(x, z) && onHill(x, z) < LOWLAND && free(x, z, 0.12)) centre = { x, z };
+    }
+    if (!centre) continue;
+    const houses = 3 + Math.floor(rand() * 4);
+    for (let i = 0; i < houses; i++) {
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const a = rand() * Math.PI * 2, d = 0.015 + rand() * 0.06;
+        const x = centre.x + Math.cos(a) * d, z = centre.z + Math.sin(a) * d;
+        const w = (5 + rand() * 3) / BIG_R, dd = (4 + rand() * 2) / BIG_R, r = Math.hypot(w, dd) / 2;
+        if (!onLand(x, z) || onHill(x, z) > LOWLAND || !free(x, z, r + 0.006)) continue;
+        taken.push({ x, z, r });
+        house(parts, {
+          x, z, angle: rand() * Math.PI * 2, w, d: dd, y0: LOWLAND - 0.004, y1: LOWLAND + (3.5 + rand()) / BIG_H,
+          rh: (3 + rand()) / BIG_H, wall: pick(rand, kit.walls), roof: pick(rand, kit.roofs),
+          chimney: rand() < 0.6 ? 1 : 0, chimneyColor: kit.chimney, unit: 0.375, dots: ridgeDots(kit, rand),
+        });
+        break;
+      }
+    }
+    const fields = 2 + Math.floor(rand() * 2);
+    for (let i = 0; i < fields; i++) {
+      const a = rand() * Math.PI * 2, d = 0.1 + rand() * 0.06;
+      const x = centre.x + Math.cos(a) * d, z = centre.z + Math.sin(a) * d;
+      const fa = (8 + rand() * 6) / BIG_R, fb = (6 + rand() * 4) / BIG_R;
+      if (!onLand(x, z) || onHill(x, z) > LOWLAND || !free(x, z, Math.hypot(fa, fb))) continue;
+      taken.push({ x, z, r: Math.hypot(fa, fb) });
+      field(parts, ground, { x, z, angle: rand() * Math.PI * 2, a: fa, b: fb, colors: cropColors(kit, Math.floor(rand() * 4)) });
+    }
+  }
+
+  // Landmarks first, so the forests keep clear of them.
+  kit.bigExtras?.(parts, (r) => {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * 0.7;
+      const x = Math.cos(a) * d, z = Math.sin(a) * d;
+      const y = ground(x, z);
+      if (!Number.isFinite(y) || !free(x, z, r)) continue;
+      taken.push({ x, z, r });
+      return { x, y, z };
+    }
+    return null;
+  }, rand);
+
+  // Forest clusters plus scattered trees.
+  const tree = (x, z) => {
+    const y = ground(x, z);
+    if (!Number.isFinite(y) || !free(x, z, 0.012)) return;
+    kit.bigTree(parts, x, y, z, rand);
+  };
+  const forests = 2 + Math.floor(rand() * 3);
+  for (let f = 0; f < forests; f++) {
+    const a = rand() * Math.PI * 2, d = rand() * 0.6;
+    const cx = Math.cos(a) * d, cz = Math.sin(a) * d;
+    const n = 10 + Math.floor(rand() * 12);
+    for (let i = 0; i < n; i++) {
+      const ta = rand() * Math.PI * 2, td = Math.sqrt(rand()) * 0.13;
+      tree(cx + Math.cos(ta) * td, cz + Math.sin(ta) * td);
+    }
+  }
+  for (let i = 0; i < 18; i++) {
+    const a = rand() * Math.PI * 2, d = Math.sqrt(rand()) * 0.8;
+    tree(Math.cos(a) * d, Math.sin(a) * d);
+  }
+  return mergeGeometries(parts);
+}

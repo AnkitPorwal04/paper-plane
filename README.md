@@ -1,13 +1,16 @@
 # Paper Plane
 
-A calm free-flight game for LG webOS TVs: glide a paper plane over a low-poly archipelago by tilting the Magic Remote. No score, no timer; golden rings are there to fly through if you feel like it.
+A calm free-flight game for LG webOS TVs: glide a paper plane over a low-poly world by tilting the Magic Remote. No score, no timer; rings are there to fly through if you feel like it.
 
 Built with three.js, bundled into a single classic script by esbuild and packaged as a webOS web app. Developed on an LG OLED65G36LA (G3) running webOS 11.2 (Chrome 132, Mali-G52 GPU).
 
 ## Features
 
 - Magic Remote motion controls: roll to bank and turn, tip up or down to climb or dive, wheel for speed, OK to re-centre, Back to pause. Up/Down can be inverted from the menu.
-- Endless world: islands, big islands with villages, forests and fields, rock spires, clouds and small bird flocks.
+- Two scenes, picked from the menu and remembered:
+  - Islands: an endless archipelago with villages, forests and fields, rock spires, golden rings.
+  - Candy Kingdom: frosting islands on cookie shores in a soda sea, gumdrop hills, gingerbread houses with icing roofs, lollipops (giant swirl ones too), gumdrops, candy-cane spires, pink cotton-candy clouds, donut rings.
+- Small bird flocks in every scene.
 - 10-minute day-night cycle with a moving sun, twilight colours, stars, a moon and the occasional shooting star.
 - Generative calm music, speed-following wind and a ring chime (Web Audio, no files). Music and sounds can be switched off.
 - Terrain avoidance: the plane climbs over land ahead and slides around spires.
@@ -21,7 +24,9 @@ npm test            # node --test tests/
 npm run serve       # build and serve dist/ on http://localhost:5173 (add ?debug for fps and draw calls)
 ```
 
-Testing helpers in the browser: `?day=<seconds>` sets the day length, `?phase=<0..1>` the time of day (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight), `?aa=0` turns antialiasing off.
+Testing helpers in the browser: `?scene=islands|candy` picks the scene, `?day=<seconds>` sets the day length, `?phase=<0..1>` the time of day (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight), `?aa=0` turns antialiasing off.
+
+A scene is one entry in `src/scenes.js`: its sky colours through the day, an island kit (colours and props for `src/landscape.js`), spires, clouds, mountains and ring style.
 
 ## Deploy to the TV
 

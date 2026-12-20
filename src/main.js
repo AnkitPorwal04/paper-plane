@@ -1,6 +1,7 @@
 // Paper Plane: free flight by tilting the Magic Remote. No score, no timer; rings are just there to fly through.
 import * as THREE from 'three';
 import { World } from './world.js';
+import { SCENES, SCENE_ORDER } from './scenes.js';
 import { Birds } from './birds.js';
 import { createPlaneMesh, Trails } from './plane.js';
 import { Rings } from './rings.js';
@@ -44,14 +45,16 @@ addEventListener('resize', () => {
 });
 
 // ?day=<seconds> and ?phase=<0..1> (or launch params dayLength/phase) override the day-night clock for testing.
+// ?scene=<id> (or launch param scene) picks the scene; otherwise the last one chosen in the menu.
 const dayLength = Number(launch.dayLength ?? query.get('day')) || undefined;
 const phaseParam = launch.phase ?? query.get('phase');
-const world = new World(scene, { dayLength, phase: phaseParam == null ? undefined : Number(phaseParam) });
+let sceneId = [launch.scene, query.get('scene'), localStorage.getItem('scene')].find((id) => SCENES[id]) ?? SCENE_ORDER[0];
+let world = new World(scene, SCENES[sceneId], { dayLength, phase: phaseParam == null ? undefined : Number(phaseParam) });
 const birds = new Birds(scene);
 const plane = createPlaneMesh();
 scene.add(plane);
 const trails = new Trails(scene);
-const rings = new Rings(scene, (x, z) => world.groundHeight(x, z));
+const rings = new Rings(scene, SCENES[sceneId].rings, (x, z) => world.groundHeight(x, z));
 const input = new Input({ invertPitch: localStorage.getItem('invertPitch') === '1' });
 input.motion.start();
 const sound = new SoundScape();
@@ -72,6 +75,19 @@ function togglePitch(button) {
   localStorage.setItem('invertPitch', input.invertPitch ? '1' : '0');
   button.textContent = pitchLabel();
 }
+// Rebuilds the world for the next scene, keeping the time of day.
+const sceneLabel = () => `Scene: ${SCENES[sceneId].name}`;
+function nextScene(button) {
+  sceneId = SCENE_ORDER[(SCENE_ORDER.indexOf(sceneId) + 1) % SCENE_ORDER.length];
+  localStorage.setItem('scene', sceneId);
+  const { dayLength: length, phase } = world;
+  world.dispose();
+  world = new World(scene, SCENES[sceneId], { dayLength: length, phase });
+  rings.setStyle(SCENES[sceneId].rings);
+  if (state !== 'title') rings.reset(flight);
+  button.textContent = sceneLabel();
+  report('scene', { scene: sceneId });
+}
 const musicLabel = () => `Music: ${sound.musicOn ? 'On' : 'Off'}`;
 const soundsLabel = () => `Sounds: ${sound.soundsOn ? 'On' : 'Off'}`;
 function toggleMusic(button) {
@@ -90,13 +106,13 @@ function exitApp() {
 const MENUS = {
   title: () => ({
     title: 'Paper Plane',
-    subtitle: 'Fly anywhere. Golden rings are there if you feel like it.',
-    buttons: [['Fly', start], [pitchLabel(), togglePitch], [musicLabel(), toggleMusic], [soundsLabel(), toggleSounds]],
+    subtitle: 'Fly anywhere. The rings are there if you feel like it.',
+    buttons: [['Fly', start], [sceneLabel(), nextScene], [pitchLabel(), togglePitch], [musicLabel(), toggleMusic], [soundsLabel(), toggleSounds]],
   }),
   pause: () => ({
     title: 'Paused',
     subtitle: '',
-    buttons: [['Resume', resume], [pitchLabel(), togglePitch], [musicLabel(), toggleMusic], [soundsLabel(), toggleSounds], ['Quit', exitApp]],
+    buttons: [['Resume', resume], [sceneLabel(), nextScene], [pitchLabel(), togglePitch], [musicLabel(), toggleMusic], [soundsLabel(), toggleSounds], ['Quit', exitApp]],
   }),
 };
 
@@ -283,13 +299,13 @@ function frame(now) {
 }
 
 setInterval(() => report('status', {
-  state, fps, source: input.source, stalled: input.stalled, antialias, phase: +world.phase.toFixed(3),
+  state, scene: sceneId, fps, source: input.source, stalled: input.stalled, antialias, phase: +world.phase.toFixed(3),
   calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
   bank: +input.bank.toFixed(2), pitch: +input.pitch.toFixed(2), throttle: +input.throttle.toFixed(2),
 }), 5000);
 
-if (debug) window.__game = { flight, rings, input, camera, sound, world, birds, state: () => ({ state }) };
-report('launch', { launch, ua: navigator.userAgent, antialias });
+if (debug) window.__game = { flight, rings, input, camera, sound, get world() { return world; }, birds, state: () => ({ state }) };
+report('launch', { launch, ua: navigator.userAgent, antialias, scene: sceneId });
 placeCamera(0);
 showMenu('title');
 requestAnimationFrame(frame);

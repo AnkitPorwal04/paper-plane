@@ -33,6 +33,13 @@ export function heightField(geometry, extent = 1.5, n = 64) {
       }
     }
   }
+  // Thin props (lollipop discs, sticks) can fall between samples: also mark every vertex at its nearest sample.
+  for (let v = 0; v < p.length; v += 3) {
+    const i = Math.round(toGrid(p[v]));
+    const j = Math.round(toGrid(p[v + 2]));
+    if (i < 0 || j < 0 || i > n || j > n) continue;
+    if (p[v + 1] > data[j * stride + i]) data[j * stride + i] = p[v + 1];
+  }
   return { extent, n, data };
 }
 

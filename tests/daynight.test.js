@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { sunDirection, settingPhase, createLook, sampleLook } from '../src/daynight.js';
+import { SCENES } from '../src/scenes.js';
 
 test('the sun rises in the east, peaks at noon, sets in the west and is down at midnight', () => {
   const v = new THREE.Vector3();
@@ -20,11 +21,13 @@ test('settingPhase puts the setting sun at the requested height', () => {
   }
 });
 
-test('looks blend: stars only at night, full sun light at midday', () => {
-  const look = createLook();
-  assert.equal(sampleLook(-0.9, look).stars, 1);
-  assert.equal(sampleLook(0.9, look).stars, 0);
-  assert.ok(sampleLook(0.9, look).lightI > sampleLook(0.2, createLook()).lightI);
-  const mid = sampleLook(0.07, createLook());
-  assert.ok(mid.stars > 0 && mid.stars < 0.35);
-});
+for (const [id, { looks }] of Object.entries(SCENES)) {
+  test(`${id}: looks blend, stars only at night, full sun light at midday`, () => {
+    const look = createLook();
+    assert.equal(sampleLook(-0.9, look, looks).stars, 1);
+    assert.equal(sampleLook(0.9, look, looks).stars, 0);
+    assert.ok(sampleLook(0.9, look, looks).lightI > sampleLook(0.2, createLook(), looks).lightI);
+    const mid = sampleLook(0.07, createLook(), looks);
+    assert.ok(mid.stars > 0 && mid.stars < 0.35);
+  });
+}

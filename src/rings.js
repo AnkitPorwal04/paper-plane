@@ -1,4 +1,5 @@
-// Golden rings laid out ahead of the player: fly through the bright one; the dim ones show what comes next.
+// Rings laid out ahead of the player: fly through the bright one; the dim ones show what comes next.
+// The scene sets their look (golden rings, donuts...) through setStyle.
 import * as THREE from 'three';
 
 const RADIUS = 7;
@@ -6,18 +7,25 @@ const AHEAD = 3;
 
 export class Rings {
   // groundHeight(x, z): world height of the land there (-Infinity over water), so rings never sit inside a hill.
-  constructor(scene, groundHeight = () => -Infinity) {
+  // style: { geometry(), target, next } from the scene (see scenes.js); the ring's radius is RADIUS.
+  constructor(scene, style, groundHeight = () => -Infinity) {
     this.scene = scene;
     this.groundHeight = groundHeight;
-    this.geo = new THREE.TorusGeometry(RADIUS, 0.75, 8, 28);
-    this.target = new THREE.MeshLambertMaterial({ color: 0xffc83d, emissive: 0xff8a00, emissiveIntensity: 0.6, flatShading: true });
-    this.next = new THREE.MeshLambertMaterial({
-      color: 0xfff0c0, emissive: 0xffcf73, emissiveIntensity: 0.3, flatShading: true, transparent: true, opacity: 0.5,
-    });
     this.list = [];
     this.bursts = [];
     this.last = new THREE.Vector3();
     this.lastHeading = 0;
+    this.setStyle(style);
+  }
+
+  // Swaps the ring look; call reset() afterwards to lay out new rings.
+  setStyle({ geometry, target, next }) {
+    this.geo?.dispose();
+    this.target?.dispose();
+    this.next?.dispose();
+    this.geo = geometry();
+    this.target = new THREE.MeshLambertMaterial({ flatShading: true, ...target });
+    this.next = new THREE.MeshLambertMaterial({ flatShading: true, ...next });
   }
 
   reset(flight) {
