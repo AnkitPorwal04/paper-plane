@@ -81,16 +81,18 @@ export function solid(faces, centre, matrix, color) {
   return part(g, color);
 }
 
-// Puffs of jittered icosahedra; `colors` are picked per puff.
-export function cloudGeometry(seed, { colors, puffs: [min, max] }) {
+// Puffs of jittered icosahedra; `colors` are picked per puff. detail 1 is 80 triangles a puff, detail 0 (for far
+// clouds) 20; the puffs' sizes, places and colours are the same at both details.
+export function cloudGeometry(seed, { colors, puffs: [min, max] }, detail = 1) {
   const rand = rng(seed);
+  const lumps = rng(seed + 1);
   const parts = [];
   const puffs = min + Math.floor(rand() * (max - min + 1));
   for (let i = 0; i < puffs; i++) {
     const r = 0.45 + rand() * 0.55;
-    const g = new THREE.IcosahedronGeometry(r, 1);
+    const g = new THREE.IcosahedronGeometry(r, detail);
     g.translate((rand() - 0.5) * 3, (rand() - 0.3) * 0.5, (rand() - 0.5) * 1.6);
-    parts.push(part(jitter(g, 0.08, rand), colors.length > 1 ? pick(rand, colors) : colors[0]));
+    parts.push(part(jitter(g, 0.08, lumps), colors.length > 1 ? pick(rand, colors) : colors[0]));
   }
   return mergeGeometries(parts);
 }

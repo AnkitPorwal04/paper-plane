@@ -126,17 +126,22 @@ function ocean(time) {
 }
 
 // Instanced props on a tile grid around the player; tiles are seeded by coordinates, so the world is stable.
+// far: { variants, ring }: tiles `ring` or more tiles away (deep in the haze) use these cheaper variants instead,
+// one per variant, same layout.
 class TiledProps {
-  constructor(parent, { tileSize, radius, salt, variants, material, place }) {
+  constructor(parent, { tileSize, radius, salt, variants, material, place, far = null }) {
     Object.assign(this, { tileSize, radius, salt, place });
     const capacity = (radius * 2 + 1) ** 2 * 3;
-    this.meshes = variants.map((geo) => {
+    const instance = (geo) => {
       const m = new THREE.InstancedMesh(geo, material, capacity);
       m.count = 0;
       m.frustumCulled = false;
       parent.add(m);
       return m;
-    });
+    };
+    this.meshes = variants.map(instance);
+    this.farMeshes = far ? far.variants.map(instance) : this.meshes;
+    this.farRing = far ? far.ring : Infinity;
     this.centre = null;
     this.items = []; // what is currently placed: { variant, position, angle, scale }, for ground queries
   }
@@ -147,13 +152,15 @@ class TiledProps {
     if (this.centre && this.centre[0] === cx && this.centre[1] === cz) return;
     this.centre = [cx, cz];
     for (const m of this.meshes) m.count = 0;
+    for (const m of this.farMeshes) m.count = 0;
     this.items = [];
     const matrix = new THREE.Matrix4();
     for (let tz = cz - this.radius; tz <= cz + this.radius; tz++) {
       for (let tx = cx - this.radius; tx <= cx + this.radius; tx++) {
         const rand = rng(hash2(tx, tz, this.salt));
+        const set = Math.max(Math.abs(tx - cx), Math.abs(tz - cz)) >= this.farRing ? this.farMeshes : this.meshes;
         for (const item of this.place(rand, tx * this.tileSize, tz * this.tileSize, this.tileSize)) {
-          const m = this.meshes[item.variant];
+          const m = set[item.variant];
           matrix.compose(item.position, item.rotation, item.scale);
           m.setMatrixAt(m.count++, matrix);
           this.items.push({ variant: item.variant, position: item.position, scale: item.scale, angle: 2 * Math.atan2(item.rotation.y, item.rotation.w) });
@@ -161,6 +168,7 @@ class TiledProps {
       }
     }
     for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
+    for (const m of this.farMeshes) m.instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -195,24 +203,29 @@ export class World {
     this.meteors = new ShootingStars(this.root);
     this.root.add(this.hemi, this.sun, this.sun.target, this.sky, this.stars, this.far, this.near, this.ocean);
 
-    const { kit, spire } = def;
+    const { kit, spire, layout } = def;
     const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-    const landVariants = [
-      islandGeometry(11, kit), islandGeometry(23, kit), islandGeometry(37, kit), // 0-2: wild, trees only
-      islandGeometry(52, kit, { houses: [1, 2], barn: true, fields: 2 }), // 3: farm
-      islandGeometry(67, kit, { houses: [3, 4], barn: false, fields: 1 }), // 4: village
-      spire.build(5, 0), spire.build(9, 1), // 5-6
-      largeIslandGeometry(101, kit), largeIslandGeometry(202, kit), largeIslandGeometry(303, kit), // 7-9: big islands
+    // The outermost ring of tiles (1,260+ units away, mostly fogged) gets islands without trees and props.
+    const spires = [spire.build(5, 0), spire.build(9, 1)];
+    const landVariants = (props) => [
+      islandGeometry(11, kit, null, { props }), islandGeometry(23, kit, null, { props }), islandGeometry(37, kit, null, { props }), // 0-2: wild
+      islandGeometry(52, kit, { houses: [1, 2], barn: true, fields: 2 }, { props }), // 3: farm
+      islandGeometry(67, kit, { houses: [3, 4], barn: false, fields: 1 }, { props }), // 4: village
+      ...spires, // 5-6
+      largeIslandGeometry(101, kit, { props }), largeIslandGeometry(202, kit, { props }), largeIslandGeometry(303, kit, { props }), // 7-9: big
     ];
-    this.fields = landVariants.map((geo, i) => (SPIRES.has(i) ? null : heightField(geo)));
+    const near = landVariants(true);
+    this.fields = near.map((geo, i) => (SPIRES.has(i) ? null : heightField(geo)));
+    const [bigMin, bigMax] = layout.bigRadius;
     this.land = new TiledProps(this.root, {
       tileSize: 420, radius: 3, salt: 1, material: solid,
-      variants: landVariants,
+      variants: near,
+      far: { variants: landVariants(false), ring: 3 },
       place(rand, x0, z0, size) {
         const items = [];
-        // About one tile in five holds a big island (300-520 units across) and nothing else.
-        if (rand() < 0.22) {
-          const r = 150 + rand() * 110;
+        // A share of the tiles hold one big island and nothing else.
+        if (rand() < layout.bigChance) {
+          const r = bigMin + rand() * (bigMax - bigMin);
           items.push({
             variant: 7 + Math.floor(rand() * 3),
             position: new THREE.Vector3(x0 + size * (0.3 + rand() * 0.4), -1, z0 + size * (0.3 + rand() * 0.4)),
@@ -244,6 +257,7 @@ export class World {
     this.clouds = new TiledProps(this.root, {
       tileSize: 380, radius: 3, salt: 2, material: this.cloudMaterial,
       variants: [3, 17, 29].map((seed) => cloudGeometry(seed, def.clouds)),
+      far: { variants: [3, 17, 29].map((seed) => cloudGeometry(seed, def.clouds, 0)), ring: 3 },
       place(rand, x0, z0, size) {
         const items = [];
         const n = 1 + Math.floor(rand() * 3);

@@ -3,7 +3,7 @@
 //
 // kit: {
 //   shore, lowland: colours; hillColor(i, seed): colour of hill i (no randomness, so layouts stay put);
-//   hillJitter: how lumpy small-island hills are;
+//   hillJitter: how lumpy small-island hills are; hills: { count: [min, max], height: [min, max] world units } on big islands;
 //   walls, roofs: colour lists; barn: { wall, roof }; chimney: colour; dots: colours of gumdrops on roof ridges, or null;
 //   crops: four field colours;
 //   smallTree(parts, x, y, z, rand): a tree on a small island (unit space, about 50 world units per unit);
@@ -146,8 +146,8 @@ function settle(parts, ground, seed, { houses, barn, fields }, kit) {
 }
 
 // A small island: shore ring, one hill, trees. `settlement` ({ houses: [min, max], barn, fields }) adds a farm or
-// village; omitted, a wild one with only trees.
-export function islandGeometry(seed, kit, settlement = null) {
+// village; omitted, a wild one with only trees. props: false leaves out the trees (for far away; same layout otherwise).
+export function islandGeometry(seed, kit, settlement = null, { props = true } = {}) {
   const rand = rng(seed);
   const parts = [part(jitter(new THREE.CylinderGeometry(1.12, 1.3, 0.3, 11), 0.1, rand), kit.shore)];
   const hillY = 0.35 + rand() * 0.35;
@@ -156,6 +156,7 @@ export function islandGeometry(seed, kit, settlement = null) {
   const hillPart = part(jitter(hill, kit.hillJitter, rand), kit.hillColor(0, seed));
   parts.push(hillPart);
   const taken = settlement ? settle(parts, surfaceHeight(hillPart), seed, settlement, kit) : [];
+  if (!props) return mergeGeometries(parts);
   const trees = 4 + Math.floor(rand() * 6);
   for (let i = 0; i < trees; i++) {
     const a = rand() * Math.PI * 2;
@@ -187,8 +188,9 @@ function coastDisc(radius, shape, yBottom, yTop, rand) {
   return jitter(g, 0.015, rand);
 }
 
-// A big island: shore rim, lowland, 3-5 rolling hills, 1-2 villages with fields, forests in clusters.
-export function largeIslandGeometry(seed, kit) {
+// A big island: shore rim, lowland, rolling hills, 1-2 villages with fields, landmarks, forests in clusters.
+// props: false leaves out the landmarks and forests (for far away; same layout otherwise).
+export function largeIslandGeometry(seed, kit, { props = true } = {}) {
   const rand = rng(seed);
   const shape = coastline(rand);
   const LOWLAND = 0.085;
@@ -197,12 +199,13 @@ export function largeIslandGeometry(seed, kit) {
     part(coastDisc(0.88, shape, 0, LOWLAND, rand), kit.lowland),
   ];
   const hills = [];
-  const hillCount = 3 + Math.floor(rand() * 3);
+  const { count: [cMin, cMax], height: [hMin, hMax] } = kit.hills;
+  const hillCount = cMin + Math.floor(rand() * (cMax - cMin + 1));
   for (let i = 0; i < hillCount; i++) {
     const a = rand() * Math.PI * 2;
     const d = rand() * 0.45 * shape(a);
     const r = 0.2 + rand() * 0.22;
-    const top = (14 + rand() * 34) / BIG_H;
+    const top = (hMin + rand() * (hMax - hMin)) / BIG_H;
     const g = new THREE.IcosahedronGeometry(r, 1);
     g.scale(1, top / r, 1);
     g.translate(Math.cos(a) * d, LOWLAND * 0.5, Math.sin(a) * d);
@@ -253,6 +256,7 @@ export function largeIslandGeometry(seed, kit) {
     }
   }
 
+  if (!props) return mergeGeometries(parts);
   // Landmarks first, so the forests keep clear of them.
   kit.bigExtras?.(parts, (r) => {
     for (let attempt = 0; attempt < 40; attempt++) {

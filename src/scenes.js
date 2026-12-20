@@ -3,7 +3,8 @@
 //
 // scene: {
 //   name, looks: compiled day-night keys (see daynight.js),
-//   kit: island colours and props (see landscape.js),
+//   kit: island colours, hills and props (see landscape.js),
+//   layout: { bigChance: share of tiles holding a big island, bigRadius: [min, max] world units },
 //   spire: { build(seed, variant): unit-height geometry; radiusAt(k): its radius at height fraction k, in units of
 //            the instance's x scale (the plane is pushed out of it); scale(rand): instance scale; minScale },
 //   clouds: { colors, puffs: [min, max] }, mountains: { far: [top, bottom], near: [top, bottom] },
@@ -58,6 +59,7 @@ const islands = {
     lowland: ISLANDS.grass,
     hillColor: () => ISLANDS.grass,
     hillJitter: 0.14,
+    hills: { count: [3, 5], height: [14, 48] },
     walls: [0xfff3d6, 0xfffaf0, 0xffdcb4, 0xe8f1d8],
     roofs: [0xc4573a, 0xa8433a, 0x5d6572],
     barn: { wall: 0xa5483a, roof: 0x4e5662 },
@@ -80,6 +82,7 @@ const islands = {
       parts.push(part(cone, rand() < 0.5 ? ISLANDS.leaves : ISLANDS.leavesLight));
     },
   },
+  layout: { bigChance: 0.22, bigRadius: [150, 260] },
   spire: {
     // A jittered rock pillar tapering from radius 1 to 0.4, with a grassy cap.
     build(seed) {
@@ -255,6 +258,7 @@ const candy = {
     lowland: 0xc8f8e2,
     hillColor: (i, seed) => CANDY.hills[hash2(seed, i, 7) % CANDY.hills.length],
     hillJitter: 0.07,
+    hills: { count: [4, 6], height: [20, 62] },
     walls: [0xb8733f, 0xa9652f, 0xc4844f, 0x9e5b2c],
     roofs: [0xfffbf7, 0xffe2ee, 0xfffbf7],
     barn: { wall: 0x8f4f28, roof: 0xfffbf7 },
@@ -284,6 +288,8 @@ const candy = {
       }
     },
   },
+  // More land than sea: twice the big islands of the Islands scene, a little larger.
+  layout: { bigChance: 0.45, bigRadius: [170, 290] },
   spire: {
     // A giant candy cane, 1 unit tall: shaft radius 0.065 up to 0.765, hook reaching 0.405 out from the shaft.
     build(seed, variant) {
