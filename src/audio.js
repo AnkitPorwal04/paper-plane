@@ -1,6 +1,11 @@
 // All sound, made live with Web Audio (no files): calm generative music, wind that follows the
 // plane's speed, and a chime for each ring. Music and sounds have their own on/off switches.
+// Two styles (per scene): 'calm' (pads and loose bells, a bell chime) and 'musicbox' (the same pads under a
+// music-box arpeggio of the current chord, a bubbly pop with sparkles for each ring).
 const CHORD_SECONDS = 9;
+const ARP_STEP = 0.36; // seconds between music-box notes
+const ARP_PATTERN = [0, 1, 2, 3, 4, 3, 2, 1];
+const SPARKLE = [93, 98, 100]; // A, D, E high up
 // D major loop: Dmaj9, Bm11, Gmaj9, A6sus (MIDI notes).
 const CHORDS = [
   [50, 57, 61, 64, 66],
@@ -19,6 +24,13 @@ export class SoundScape {
     this.ctx = null;
     this.timer = null;
     this.windAt = 0;
+    this.style = 'calm';
+    this.arp = 0;
+    this.chordLog = []; // [{ t, notes }] of recently scheduled chords, to find the one sounding at a given time
+  }
+
+  setStyle(style) {
+    this.style = style;
   }
 
   build() {
@@ -161,6 +173,10 @@ export class SoundScape {
   chime() {
     if (!this.ctx || this.ctx.state !== 'running' || !this.soundsOn) return;
     const t = this.ctx.currentTime + 0.01;
+    if (this.style === 'musicbox') {
+      this.pop(t);
+      return;
+    }
     CHIME.forEach((note, i) => this.tone(note, t + i * 0.07, 0.06, 2.2, this.sfxBus));
     // A short airy swish as the plane passes through.
     const swish = this.ctx.createBufferSource();
@@ -179,6 +195,22 @@ export class SoundScape {
     swish.stop(t + 0.55);
   }
 
+  // A bubbly pop (a sine dropping fast in pitch) and three quick sparkle notes.
+  pop(t) {
+    const osc = this.ctx.createOscillator();
+    osc.frequency.setValueAtTime(1300, t);
+    osc.frequency.exponentialRampToValueAtTime(260, t + 0.09);
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(0.22, t + 0.005);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+    osc.connect(env);
+    env.connect(this.sfxBus);
+    osc.start(t);
+    osc.stop(t + 0.2);
+    SPARKLE.forEach((note, i) => this.tone(note, t + 0.06 + i * 0.06, 0.04, 1.2, this.sfxBus));
+  }
+
   schedule() {
     const ctx = this.ctx;
     if (ctx.state !== 'running') return;
@@ -192,12 +224,29 @@ export class SoundScape {
       this.nextChordAt += CHORD_SECONDS;
     }
     while (this.nextBellAt < horizon) {
-      if (Math.random() < 0.8) this.tone(BELLS[Math.floor(Math.random() * BELLS.length)], this.nextBellAt, 0.05, 3.5, this.musicBus);
-      this.nextBellAt += 1.4 + Math.random() * 3;
+      const t = this.nextBellAt;
+      if (this.style === 'musicbox') {
+        // Two octaves above the chord sounding at t, up and down; now and then a note is left out, or a rest.
+        const notes = this.chordAt(t);
+        if (notes && Math.random() < 0.9) this.tone(notes[ARP_PATTERN[this.arp % ARP_PATTERN.length]] + 24, t, 0.035, 1.6, this.musicBus);
+        this.arp++;
+        this.nextBellAt += Math.random() < 0.1 ? ARP_STEP * 2 : ARP_STEP;
+      } else {
+        if (Math.random() < 0.8) this.tone(BELLS[Math.floor(Math.random() * BELLS.length)], t, 0.05, 3.5, this.musicBus);
+        this.nextBellAt += 1.4 + Math.random() * 3;
+      }
     }
   }
 
+  chordAt(t) {
+    let notes = null;
+    for (const c of this.chordLog) if (c.t <= t) notes = c.notes;
+    return notes;
+  }
+
   playChord(notes, t) {
+    this.chordLog.push({ t, notes });
+    if (this.chordLog.length > 3) this.chordLog.shift();
     const end = t + CHORD_SECONDS + 4;
     for (const note of notes) {
       const env = this.ctx.createGain();

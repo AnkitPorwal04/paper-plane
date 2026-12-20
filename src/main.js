@@ -50,7 +50,7 @@ const dayLength = Number(launch.dayLength ?? query.get('day')) || undefined;
 const phaseParam = launch.phase ?? query.get('phase');
 let sceneId = [launch.scene, query.get('scene'), localStorage.getItem('scene')].find((id) => SCENES[id]) ?? SCENE_ORDER[0];
 let world = new World(scene, SCENES[sceneId], { dayLength, phase: phaseParam == null ? undefined : Number(phaseParam) });
-const birds = new Birds(scene);
+let birds = new Birds(scene, SCENES[sceneId].creatures);
 const plane = createPlaneMesh(SCENES[sceneId].plane);
 scene.add(plane);
 let trails = createTrails(scene, SCENES[sceneId].trail);
@@ -58,6 +58,7 @@ const rings = new Rings(scene, SCENES[sceneId].rings, (x, z) => world.groundHeig
 const input = new Input({ invertPitch: localStorage.getItem('invertPitch') === '1' });
 input.motion.start();
 const sound = new SoundScape();
+sound.setStyle(SCENES[sceneId].sound);
 sound.start();
 // Browsers only allow audio after a click or key press; the first one starts it.
 addEventListener('mousedown', () => sound.start());
@@ -87,6 +88,9 @@ function nextScene(button) {
   trails.dispose();
   trails = createTrails(scene, SCENES[sceneId].trail);
   paintPlane(plane, SCENES[sceneId].plane);
+  birds.dispose();
+  birds = new Birds(scene, SCENES[sceneId].creatures);
+  sound.setStyle(SCENES[sceneId].sound);
   if (state !== 'title') rings.reset(flight);
   button.textContent = sceneLabel();
   report('scene', { scene: sceneId });
@@ -307,7 +311,7 @@ setInterval(() => report('status', {
   bank: +input.bank.toFixed(2), pitch: +input.pitch.toFixed(2), throttle: +input.throttle.toFixed(2),
 }), 5000);
 
-if (debug) window.__game = { flight, rings, input, camera, sound, get world() { return world; }, birds, state: () => ({ state }) };
+if (debug) window.__game = { flight, rings, input, camera, sound, get world() { return world; }, get birds() { return birds; }, state: () => ({ state }) };
 report('launch', { launch, ua: navigator.userAgent, antialias, scene: sceneId });
 placeCamera(0);
 showMenu('title');

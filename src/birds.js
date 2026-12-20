@@ -1,17 +1,16 @@
-// A few small flocks of birds gliding around the player: one InstancedMesh (one draw call, 14 triangles per bird).
-// Flapping happens in the vertex shader (per-bird phase, with occasional glides); flocks wander on slow curves and
-// are moved to a spot far ahead of the player, inside the fog, once they fall too far behind.
+// A few small flocks of birds (or butterflies) around the player: one InstancedMesh (one draw call, 12-14 triangles
+// each). Flapping happens in the vertex shader (per-creature phase; birds glide now and then, butterflies never
+// stop); flocks wander on slow curves and are moved to a spot far ahead of the player, inside the fog, once they
+// fall too far behind.
 import * as THREE from 'three';
 
 const FLOCK_SIZES = [5, 4, 6, 3];
 const BIRD_COUNT = FLOCK_SIZES.reduce((a, b) => a + b, 0);
-const WINGSPAN = 3.4;            // half span in world units; the geometry is built with a half span of 1
 const RECYCLE_DIST = 900;
 const SPAWN_MIN = 650;
 const SPAWN_MAX = 850;
 const MIN_ALT = 40;
 const MAX_ALT = 200;
-const TINTS = [0x3a424d, 0x8e96a1, 0xf4eee6, 0x56606c];
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -50,9 +49,52 @@ function birdGeometry() {
   return geo;
 }
 
+// A thin dark body and two wings of two lobes each (a broad fore-wing, a smaller hind-wing), facing -Z, half span 1.
+function butterflyGeometry() {
+  const pos = [];
+  const col = [];
+  const tri = (a, b, c, ca, cb, cc) => { pos.push(...a, ...b, ...c); col.push(ca, ca, ca, cb, cb, cb, cc, cc, cc); };
+  const nose = [0, 0, -0.35], tail = [0, 0, 0.45], top = [0, 0.05, 0], left = [-0.05, 0, 0], right = [0.05, 0, 0];
+  const body = 0.25;
+  tri(nose, top, right, body, body, body);
+  tri(nose, left, top, body, body, body);
+  tri(tail, right, top, body, body, body);
+  tri(tail, top, left, body, body, body);
+  for (const s of [-1, 1]) {
+    const a = [0, 0, -0.22], b = [s * 0.95, 0.02, -0.55], c = [s * 1, 0.02, 0], d = [0, 0, 0.05];
+    tri(a, b, c, 1, 0.9, 0.9);
+    tri(a, c, d, 1, 0.9, 1);
+    const e = [s * 0.75, 0.02, 0.15], f = [s * 0.45, 0.02, 0.62], g = [0, 0, 0.35];
+    tri(d, e, f, 1, 0.85, 0.85);
+    tri(d, f, g, 1, 0.85, 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// wingspan: half span in world units; speed: [min, max] flock speed; flap: [rate rad/s, amplitude]; glide: 1 to rest
+// the wings now and then; tintEach: one colour per creature instead of per flock.
+const CREATURES = {
+  birds: {
+    geometry: birdGeometry, tints: [0x3a424d, 0x8e96a1, 0xf4eee6, 0x56606c], tintEach: false,
+    wingspan: 3.4, speed: [13, 19], flap: [4.5, 0.75], glide: 1,
+  },
+  butterflies: {
+    geometry: butterflyGeometry, tints: [0xff7fb5, 0x8fd0ff, 0xffd36b, 0xb98cff, 0x7fe0b0, 0xff9f6b], tintEach: true,
+    wingspan: 2.8, speed: [8, 12], flap: [11, 1.05], glide: 0,
+  },
+};
+
 export class Birds {
-  constructor(scene) {
-    const geo = birdGeometry();
+  // kind: 'birds' or 'butterflies'.
+  constructor(scene, kind) {
+    const style = CREATURES[kind];
+    this.scene = scene;
+    this.style = style;
+    const geo = style.geometry();
     const phase = new Float32Array(BIRD_COUNT);
     for (let i = 0; i < BIRD_COUNT; i++) phase[i] = Math.random() * Math.PI * 2;
     geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phase, 1));
@@ -66,10 +108,12 @@ export class Birds {
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           float wingSpan = max(abs(position.x) - 0.12, 0.0);
           float glideWave = sin(uTime * 0.45 + aPhase * 0.37);
-          float flapping = smoothstep(-0.55, -0.2, glideWave);
-          float wingAngle = 0.12 + flapping * sin(uTime * 4.5 + aPhase) * 0.75;
+          float flapping = mix(1.0, smoothstep(-0.55, -0.2, glideWave), ${style.glide.toFixed(1)});
+          float wingAngle = 0.12 + flapping * sin(uTime * ${style.flap[0].toFixed(2)} + aPhase) * ${style.flap[1].toFixed(2)};
           transformed.y += (wingSpan * 0.5 + wingSpan * wingSpan * 0.6) * wingAngle;`);
     };
+    // The shader text differs per kind but onBeforeCompile's source doesn't; key the program cache by kind.
+    material.customProgramCacheKey = () => `creatures-${kind}`;
 
     this.mesh = new THREE.InstancedMesh(geo, material, BIRD_COUNT);
     this.mesh.frustumCulled = false;
@@ -85,7 +129,7 @@ export class Birds {
     let n = 0;
     FLOCK_SIZES.forEach((size, f) => {
       this.flocks.push({
-        first: n, size, x: 0, y: 0, z: 0, heading: 0, speed: rand(13, 19), turn: 0, bank: 0,
+        first: n, size, x: 0, y: 0, z: 0, heading: 0, speed: rand(...style.speed), turn: 0, bank: 0,
         baseAlt: 0, phase: Math.random() * 100, weave: rand(0.05, 0.1),
       });
       for (let k = 0; k < size; k++, n++) {
@@ -95,8 +139,9 @@ export class Birds {
         this.slots[n * 3 + 1] = rand(-3, 3);
         this.slots[n * 3 + 2] = rank * 8 + rand(-3, 3);
         this.wobble[n] = Math.random() * 100;
-        this.scales[n] = WINGSPAN * rand(0.88, 1.15);
-        color.set(TINTS[f % TINTS.length]).multiplyScalar(rand(0.92, 1.08));
+        this.scales[n] = style.wingspan * rand(0.88, 1.15);
+        const tints = style.tints;
+        color.set(tints[(style.tintEach ? n : f) % tints.length]).multiplyScalar(rand(0.92, 1.08));
         this.mesh.setColorAt(n, color);
       }
     });
@@ -176,5 +221,12 @@ export class Birds {
       }
     }
     this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  dispose() {
+    this.scene.remove(this.mesh);
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+    this.mesh.dispose();
   }
 }

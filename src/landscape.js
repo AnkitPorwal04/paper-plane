@@ -8,7 +8,8 @@
 //   crops: four field colours;
 //   smallTree(parts, x, y, z, rand): a tree on a small island (unit space, about 50 world units per unit);
 //   bigTree(parts, x, y, z, rand): a tree on a big island (unit space, BIG_R / BIG_H world units per unit);
-//   bigExtras?(parts, spot, rand): landmarks on a big island; spot(r) finds a free place on land or returns null.
+//   bigExtras?(parts, spot, rand, { landmark, props }): landmarks on a big island; spot(r) finds a free place on land
+//   or returns null. landmark: this island gets the scene's special building; props: false when built for far away.
 // }
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -189,8 +190,9 @@ function coastDisc(radius, shape, yBottom, yTop, rand) {
 }
 
 // A big island: shore rim, lowland, rolling hills, 1-2 villages with fields, landmarks, forests in clusters.
-// props: false leaves out the landmarks and forests (for far away; same layout otherwise).
-export function largeIslandGeometry(seed, kit, { props = true } = {}) {
+// props: false leaves out the forests and small landmarks (for far away; same layout otherwise).
+// landmark: this island carries the scene's special building, if its kit has one.
+export function largeIslandGeometry(seed, kit, { props = true, landmark = false } = {}) {
   const rand = rng(seed);
   const shape = coastline(rand);
   const LOWLAND = 0.085;
@@ -256,7 +258,6 @@ export function largeIslandGeometry(seed, kit, { props = true } = {}) {
     }
   }
 
-  if (!props) return mergeGeometries(parts);
   // Landmarks first, so the forests keep clear of them.
   kit.bigExtras?.(parts, (r) => {
     for (let attempt = 0; attempt < 40; attempt++) {
@@ -268,7 +269,8 @@ export function largeIslandGeometry(seed, kit, { props = true } = {}) {
       return { x, y, z };
     }
     return null;
-  }, rand);
+  }, rand, { landmark, props });
+  if (!props) return mergeGeometries(parts);
 
   // Forest clusters plus scattered trees.
   const tree = (x, z) => {

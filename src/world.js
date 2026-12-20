@@ -205,6 +205,20 @@ export class World {
 
     const { kit, spire, layout } = def;
     const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    // Props with a sway weight (lollipops, little canes) lean in the wind; each instance and prop has its own phase.
+    solid.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.time;
+      shader.vertexShader = `attribute float sway;\nattribute float swayPhase;\nuniform float uTime;\n${shader.vertexShader}`.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float ph = uTime * 1.6 + swayPhase;
+        #ifdef USE_INSTANCING
+          ph += (instanceMatrix[3].x + instanceMatrix[3].z) * 0.013;
+        #endif
+        transformed.x += sway * sin(ph);
+        transformed.z += sway * 0.6 * cos(ph * 0.8);`,
+      );
+    };
     // The outermost ring of tiles (1,260+ units away, mostly fogged) gets islands without trees and props.
     const spires = [spire.build(5, 0), spire.build(9, 1)];
     const landVariants = (props) => [
@@ -212,7 +226,8 @@ export class World {
       islandGeometry(52, kit, { houses: [1, 2], barn: true, fields: 2 }, { props }), // 3: farm
       islandGeometry(67, kit, { houses: [3, 4], barn: false, fields: 1 }, { props }), // 4: village
       ...spires, // 5-6
-      largeIslandGeometry(101, kit, { props }), largeIslandGeometry(202, kit, { props }), largeIslandGeometry(303, kit, { props }), // 7-9: big
+      largeIslandGeometry(101, kit, { props }), largeIslandGeometry(202, kit, { props }), // 7-8: big
+      largeIslandGeometry(303, kit, { props, landmark: true }), // 9: big, with the scene's landmark (the candy castle)
     ];
     const near = landVariants(true);
     this.fields = near.map((geo, i) => (SPIRES.has(i) ? null : heightField(geo)));

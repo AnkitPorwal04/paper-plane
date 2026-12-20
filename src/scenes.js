@@ -9,7 +9,8 @@
 //            the instance's x scale (the plane is pushed out of it); scale(rand): instance scale; minScale },
 //   clouds: { colors, puffs: [min, max] }, mountains: { far: [top, bottom], near: [top, bottom] },
 //   rings: { geometry(), target, next }: ring mesh and material settings for the ring to fly through and the ones after;
-//   trail: 'contrails' or 'rainbow'; plane: { faces: [left wing, right wing, keel], emissive } (see plane.js).
+//   trail: 'contrails' or 'rainbow'; plane: { faces: [left wing, right wing, keel], emissive } (see plane.js);
+//   creatures: 'birds' or 'butterflies' (see birds.js); sound: 'calm' or 'musicbox' (see audio.js).
 // }
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -106,9 +107,12 @@ const islands = {
     geometry: () => new THREE.TorusGeometry(7, 0.75, 8, 28),
     target: { color: 0xffc83d, emissive: 0xff8a00, emissiveIntensity: 0.6 },
     next: { color: 0xfff0c0, emissive: 0xffcf73, emissiveIntensity: 0.3, transparent: true, opacity: 0.5 },
+    confetti: false,
   },
   trail: 'contrails',
   plane: { faces: [0xfbf8f0, 0xf1ece0, 0xd9d2c2], emissive: 0x8f887a },
+  creatures: 'birds',
+  sound: 'calm',
 };
 
 // ---------------------------------------------------------------- candy kingdom
@@ -125,48 +129,66 @@ const CANDY = {
 };
 
 // Props are modelled in world units and placed through `t`, which turns them, scales them into the island's
-// unit space (kx horizontally, ky vertically) and moves them to (x, y, z).
+// unit space (kx horizontally, ky vertically) and moves them to (x, y, z). Sway distances scale with kx, and every
+// part of one prop gets the same sway phase, so the prop leans as one piece.
 const placer = (x, y, z, kx, ky, angle) => (g) => {
   g.rotateY(angle);
   g.scale(kx, ky, kx);
   g.translate(x, y, z);
+  const sway = g.attributes.sway?.array;
+  if (sway) {
+    for (let i = 0; i < sway.length; i++) sway[i] *= kx;
+    g.setAttribute('swayPhase', new THREE.BufferAttribute(new Float32Array(sway.length).fill((x * 37.1 + z * 53.7) % (Math.PI * 2)), 1));
+  }
   return g;
 };
 
+// Lets a prop part sway in the wind: 0 at its base, `amount` world units at height `top` (local y) and above.
+function swayable(g, top, amount) {
+  const p = g.attributes.position;
+  const w = new Float32Array(p.count);
+  for (let i = 0; i < p.count; i++) w[i] = amount * Math.max(0, Math.min(1, p.getY(i) / top)) ** 1.5;
+  g.setAttribute('sway', new THREE.BufferAttribute(w, 1));
+  return g;
+}
+
 // A candy cane standing on y = 0: striped shaft, a hook of `arcs` striped pieces, and a short stub hanging down.
-function candyCane(parts, t, { height, radius, hook, bands, sides, colors, arcs = 4 }) {
+// sway: world units its top moves in the wind (0 for the giant spire canes).
+function candyCane(parts, t, { height, radius, hook, bands, sides, colors, arcs = 4, sway = 0 }) {
   const shaftTop = height - hook - radius;
   const band = shaftTop / bands;
+  const add = (g, color) => parts.push(part(t(sway ? swayable(g, height, sway) : g), color));
   for (let i = 0; i < bands; i++) {
     const g = new THREE.CylinderGeometry(radius, radius, band, sides, 1, true);
     g.translate(0, band * (i + 0.5), 0);
-    parts.push(part(t(g), colors[i % 2]));
+    add(g, colors[i % 2]);
   }
   // Torus arcs start at angle 0 (the hook's free end, x = 2·hook) and the last one ends at π, on top of the shaft.
   for (let i = 0; i < arcs; i++) {
     const g = new THREE.TorusGeometry(hook, radius, sides, 2, Math.PI / arcs);
     g.rotateZ((Math.PI / arcs) * i);
     g.translate(hook, shaftTop, 0);
-    parts.push(part(t(g), colors[(bands + arcs - 1 - i) % 2]));
+    add(g, colors[(bands + arcs - 1 - i) % 2]);
   }
   const stub = new THREE.CylinderGeometry(radius, radius, hook * 0.6, sides, 1, true);
   stub.translate(2 * hook, shaftTop - hook * 0.3, 0);
-  parts.push(part(t(stub), colors[(bands + arcs) % 2]));
+  add(stub, colors[(bands + arcs) % 2]);
 }
 
-function stick(parts, t, height, radius) {
+function stick(parts, t, height, radius, top, sway) {
   const g = new THREE.CylinderGeometry(radius, radius, height, 3, 1, true);
   g.translate(0, height / 2, 0);
-  parts.push(part(t(g), CANDY.stick));
+  parts.push(part(t(swayable(g, top, sway)), CANDY.stick));
 }
 
 // A round lollipop: a faceted ball on a stick (26 triangles).
 function ballLollipop(parts, t, rand, size = 1) {
   const h = (6 + rand() * 4) * size, r = (2.2 + rand() * 1.1) * size;
-  stick(parts, t, h + r * 0.5, 0.35 * size);
+  const top = h + r * 1.8, sway = 0.55 * size;
+  stick(parts, t, h + r * 0.5, 0.35 * size, top, sway);
   const g = new THREE.IcosahedronGeometry(r, 0);
   g.translate(0, h + r * 0.8, 0);
-  parts.push(part(t(g), pick(rand, CANDY.bright)));
+  parts.push(part(t(swayable(g, top, sway)), pick(rand, CANDY.bright)));
 }
 
 // A flat swirl lollipop: a disc of concentric colour bands on both faces, a rim, on a stick (54 triangles as a tree).
@@ -174,20 +196,57 @@ function swirlLollipop(parts, t, rand, size = 1, segments = 6, bands = 2) {
   const h = (7 + rand() * 4) * size, r = (2.8 + rand() * 1.2) * size, th = 0.7 * size;
   const colors = [pick(rand, CANDY.bright), CANDY.white, pick(rand, CANDY.bright)];
   const cy = h + r * 0.85;
-  stick(parts, t, cy, 0.35 * size);
+  const top = cy + r, sway = 0.55 * size;
+  stick(parts, t, cy, 0.35 * size, top, sway);
   for (let i = 0; i < bands; i++) {
     const inner = (r * i) / bands, outer = (r * (i + 1)) / bands;
     for (const side of [1, -1]) {
       const g = i === 0 ? new THREE.CircleGeometry(outer, segments) : new THREE.RingGeometry(inner, outer, segments);
       if (side < 0) g.rotateY(Math.PI);
       g.translate(0, cy, (side * th) / 2);
-      parts.push(part(t(g), colors[i % colors.length]));
+      parts.push(part(t(swayable(g, top, sway)), colors[i % colors.length]));
     }
   }
   const rim = new THREE.CylinderGeometry(r, r, th, segments, 1, true);
   rim.rotateX(Math.PI / 2);
   rim.translate(0, cy, 0);
-  parts.push(part(t(rim), colors[(bands - 1) % colors.length]));
+  parts.push(part(t(swayable(rim, top, sway)), colors[(bands - 1) % colors.length]));
+}
+
+// A candy castle about 50 units across: pink curtain walls with icing trim and a chocolate door, four round
+// corner towers and a taller keep, each under an ice-cream-coloured cone roof with a cherry. Sunk 6 units into the
+// ground so it sits on uneven land.
+function castle(parts, t, rand) {
+  const WALL = 0xffb6d5, KEEP = 0xffe2ee, LAVENDER = 0xd9c2f5, ICING = 0xfffaf6, DOOR = 0x6b3a22, CHERRY = 0xe8384f;
+  const ROOFS = [0xa9ead0, 0xff8fbf, 0xffe39a, 0xc8a8f0];
+  const BASE = -6, S = 22;
+  const box = (w, h, d, x, y, z, color) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x, y + h / 2, z);
+    parts.push(part(t(g), color));
+  };
+  const tower = (x, z, r, top, wall) => {
+    const body = new THREE.CylinderGeometry(r, r * 1.05, top - BASE, 8);
+    body.translate(x, (top + BASE) / 2, z);
+    const band = new THREE.CylinderGeometry(r * 1.15, r * 1.15, 1.6, 8);
+    band.translate(x, top - 0.8, z);
+    const roof = new THREE.ConeGeometry(r * 1.25, r * 2.3, 8);
+    roof.translate(x, top + r * 1.15, z);
+    const cherry = new THREE.IcosahedronGeometry(r * 0.28, 0);
+    cherry.translate(x, top + r * 2.45, z);
+    parts.push(part(t(body), wall), part(t(band), ICING), part(t(roof), pick(rand, ROOFS)), part(t(cherry), CHERRY));
+  };
+  for (const s of [-1, 1]) {
+    box(2 * S, 24, 3, 0, BASE, s * S, WALL);
+    box(3, 24, 2 * S, s * S, BASE, 0, WALL);
+    box(2 * S + 1, 1.4, 4, 0, 18, s * S, ICING);
+    box(4, 1.4, 2 * S + 1, s * S, 18, 0, ICING);
+  }
+  box(8, 14, 3.6, 0, BASE, S, DOOR);
+  box(18, 36, 18, 0, BASE, 0, KEEP);
+  let i = 0;
+  for (const x of [-S, S]) for (const z of [-S, S]) tower(x, z, 6, 30, i++ % 2 ? LAVENDER : WALL);
+  tower(0, 0, 7, 50, WALL);
 }
 
 // A gumdrop: a squat frustum with a flat top (20 triangles).
@@ -204,7 +263,7 @@ function candyProp(parts, t, rand, canes) {
   if (kind < 0.42) ballLollipop(parts, t, rand);
   else if (kind < 0.58) swirlLollipop(parts, t, rand);
   else if (kind < (canes ? 0.9 : 1)) gumdrop(parts, t, rand);
-  else candyCane(parts, t, { height: 8 + rand() * 4, radius: 0.45, hook: 1.4, bands: 3, sides: 5, arcs: 3, colors: pick(rand, CANDY.canes) });
+  else candyCane(parts, t, { height: 8 + rand() * 4, radius: 0.45, hook: 1.4, bands: 3, sides: 5, arcs: 3, colors: pick(rand, CANDY.canes), sway: 0.3 });
 }
 
 // A donut ring: golden dough, pink icing on both faces, sprinkles.
@@ -273,15 +332,20 @@ const candy = {
       if (rand() > 0.45) return;
       candyProp(parts, placer(x, y - 0.004, z, 1 / BIG_R, 1 / BIG_H, rand() * Math.PI * 2), rand, false);
     },
-    // Two or three landmarks: giant swirl lollipops, sometimes a giant candy cane.
-    bigExtras(parts, spot, rand) {
+    // The landmark island gets a castle (also far away); then two or three giant swirl lollipops, sometimes a giant cane.
+    bigExtras(parts, spot, rand, { landmark, props }) {
+      if (landmark) {
+        const s = spot(0.2);
+        if (s) castle(parts, placer(s.x, s.y, s.z, 1 / BIG_R, 1 / BIG_H, rand() * Math.PI * 2), rand);
+      }
+      if (!props) return;
       const n = 2 + Math.floor(rand() * 2);
       for (let i = 0; i < n; i++) {
         const s = spot(0.05);
         if (!s) continue;
         const t = placer(s.x, s.y - 0.004, s.z, 1 / BIG_R, 1 / BIG_H, rand() * Math.PI * 2);
         if (i === 0 && rand() < 0.5) {
-          candyCane(parts, t, { height: 32 + rand() * 10, radius: 1.6, hook: 4.5, bands: 6, sides: 6, colors: pick(rand, CANDY.canes) });
+          candyCane(parts, t, { height: 32 + rand() * 10, radius: 1.6, hook: 4.5, bands: 6, sides: 6, colors: pick(rand, CANDY.canes), sway: 0.8 });
         } else {
           swirlLollipop(parts, t, rand, 3 + rand() * 0.8, 12, 3);
         }
@@ -310,9 +374,12 @@ const candy = {
     geometry: donutGeometry,
     target: { vertexColors: true, emissive: 0xff7fb0, emissiveIntensity: 0.25 },
     next: { vertexColors: true, emissive: 0xffd6e6, emissiveIntensity: 0.15, transparent: true, opacity: 0.55 },
+    confetti: true,
   },
   trail: 'rainbow',
   plane: { faces: [0xffd2e6, 0xffc2dc, 0xf0a2c4], emissive: 0xa0667e },
+  creatures: 'butterflies',
+  sound: 'musicbox',
 };
 
 export const SCENES = { islands, candy };
