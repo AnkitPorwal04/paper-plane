@@ -16,6 +16,20 @@ export const PALETTE = {
   trunk: 0x7a5236,
   leaves: 0x3f7f3a,
   cloud: 0xffffff,
+  wallCream: 0xfff3d6,
+  wallWhite: 0xfffaf0,
+  wallPeach: 0xffdcb4,
+  wallSage: 0xe8f1d8,
+  roofClay: 0xc4573a,
+  roofRed: 0xa8433a,
+  roofSlate: 0x5d6572,
+  brick: 0x9a6b57,
+  barnWall: 0xa5483a,
+  barnRoof: 0x4e5662,
+  fieldWheat: 0xe2c85f,
+  fieldHay: 0xb5cf62,
+  fieldPlough: 0xa9835a,
+  fieldGreen: 0x62a64a,
 };
 export const SUN_DIR = new THREE.Vector3(-0.45, 0.2, -0.87).normalize();
 
@@ -55,19 +69,174 @@ function part(geo, color) {
   return g;
 }
 
-function islandGeometry(seed) {
+// Height of the (jittered) hill's top surface at (x, z), read from its own triangles; -Infinity off the hill.
+function surfaceHeight(geo) {
+  const p = geo.attributes.position.array;
+  return (x, z) => {
+    let best = -Infinity;
+    for (let i = 0; i < p.length; i += 9) {
+      const ax = p[i], az = p[i + 2], bx = p[i + 3], bz = p[i + 5], cx = p[i + 6], cz = p[i + 8];
+      const d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+      if (Math.abs(d) < 1e-9) continue;
+      const u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d;
+      const v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d;
+      const w = 1 - u - v;
+      if (u < 0 || v < 0 || w < 0) continue;
+      best = Math.max(best, u * p[i + 1] + v * p[i + 4] + w * p[i + 7]);
+    }
+    return best;
+  };
+}
+
+// A closed-ish flat-shaded solid from triangles/quads (arrays of [x, y, z]); every face is wound away from `centre`.
+function solid(faces, centre, matrix, color) {
+  const out = [];
+  const push = (a, b, c) => {
+    const nx = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]);
+    const ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+    const nz = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const dx = (a[0] + b[0] + c[0]) / 3 - centre[0];
+    const dy = (a[1] + b[1] + c[1]) / 3 - centre[1];
+    const dz = (a[2] + b[2] + c[2]) / 3 - centre[2];
+    if (nx * dx + ny * dy + nz * dz < 0) [b, c] = [c, b];
+    out.push(...a, ...b, ...c);
+  };
+  for (const f of faces) {
+    push(f[0], f[1], f[2]);
+    if (f.length === 4) push(f[0], f[2], f[3]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(out), 3));
+  g.applyMatrix4(matrix);
+  return part(g, color);
+}
+
+// Box walls (8 triangles, open top and bottom) under a gabled roof with eaves (8), plus an optional chimney (10).
+// The walls run from y0 (sunk into the hill) to y1; the ridge runs along local x.
+const BUILDING_SCALE = 1.7;
+function house(parts, { x, z, angle, w, d, y0, y1, rh, wall, roof, chimney }) {
+  const m = new THREE.Matrix4().makeRotationY(angle).setPosition(x, 0, z);
+  const hx = w / 2, hz = d / 2, ov = 0.008 * BUILDING_SCALE;
+  const ex = hx + ov, ez = hz + ov, yr = y1 + rh;
+  parts.push(solid([
+    [[-hx, y0, -hz], [hx, y0, -hz], [hx, y1, -hz], [-hx, y1, -hz]],
+    [[-hx, y0, hz], [hx, y0, hz], [hx, y1, hz], [-hx, y1, hz]],
+    [[-hx, y0, -hz], [-hx, y0, hz], [-hx, y1, hz], [-hx, y1, -hz]],
+    [[hx, y0, -hz], [hx, y0, hz], [hx, y1, hz], [hx, y1, -hz]],
+  ], [0, (y0 + y1) / 2, 0], m, wall));
+  parts.push(solid([
+    [[-ex, y1, -ez], [ex, y1, -ez], [ex, yr, 0], [-ex, yr, 0]],
+    [[-ex, y1, ez], [ex, y1, ez], [ex, yr, 0], [-ex, yr, 0]],
+    [[-ex, y1, -ez], [-ex, y1, ez], [-ex, yr, 0]],
+    [[ex, y1, -ez], [ex, y1, ez], [ex, yr, 0]],
+    [[-ex, y1, -ez], [ex, y1, -ez], [ex, y1, ez], [-ex, y1, ez]],
+  ], [0, y1 + rh / 3, 0], m, roof));
+  if (chimney) {
+    const cx = w * 0.25 * chimney, cz = d * 0.22, s = 0.0105 * BUILDING_SCALE, b = y1 + rh * 0.25, t = yr + 0.012 * BUILDING_SCALE;
+    parts.push(solid([
+      [[cx - s, b, cz - s], [cx + s, b, cz - s], [cx + s, t, cz - s], [cx - s, t, cz - s]],
+      [[cx - s, b, cz + s], [cx + s, b, cz + s], [cx + s, t, cz + s], [cx - s, t, cz + s]],
+      [[cx - s, b, cz - s], [cx - s, b, cz + s], [cx - s, t, cz + s], [cx - s, t, cz - s]],
+      [[cx + s, b, cz - s], [cx + s, b, cz + s], [cx + s, t, cz + s], [cx + s, t, cz - s]],
+      [[cx - s, t, cz - s], [cx + s, t, cz - s], [cx + s, t, cz + s], [cx - s, t, cz + s]],
+    ], [cx, (b + t) / 2, cz], m, PALETTE.brick));
+  }
+}
+
+// A rectangle of farmland draped over the hill: parallel strips of alternating crops, 12 triangles.
+function field(parts, ground, { x, z, angle, a, b, colors }) {
+  const strips = 3, rows = 2;
+  const m = new THREE.Matrix4().makeRotationY(angle).setPosition(x, 0, z);
+  const at = (u, v) => new THREE.Vector3(-a + (2 * a * u) / strips, 0, -b + (2 * b * v) / rows).applyMatrix4(m);
+  // Lift each corner to the highest ground nearby, so the flat quads stay above the faceted hill.
+  const grid = [];
+  for (let j = 0; j <= rows; j++) {
+    for (let i = 0; i <= strips; i++) {
+      const p = at(i, j);
+      let y = ground(p.x, p.z);
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) y = Math.max(y, ground(p.x + dx * 0.03, p.z + dz * 0.03));
+      p.y = y + 0.012;
+      grid.push(p);
+    }
+  }
+  for (let i = 0; i < strips; i++) {
+    const out = [];
+    for (let j = 0; j < rows; j++) {
+      const p00 = grid[j * (strips + 1) + i], p10 = grid[j * (strips + 1) + i + 1];
+      const p01 = grid[(j + 1) * (strips + 1) + i], p11 = grid[(j + 1) * (strips + 1) + i + 1];
+      out.push(p00, p01, p10, p10, p01, p11);
+    }
+    const g = new THREE.BufferGeometry().setFromPoints(out);
+    parts.push(part(g, colors[i % colors.length]));
+  }
+}
+
+// Lays out a farm or village on the hill with its own random stream (so the island itself is unchanged by it).
+// Returns the occupied circles ({ x, z, r }) the trees must keep clear of.
+function settle(parts, ground, seed, { houses, barn, fields }) {
+  const rand = rng(seed + 1000);
+  const taken = [];
+  const pick = (list) => list[Math.floor(rand() * list.length)];
+  const WALLS = [PALETTE.wallCream, PALETTE.wallWhite, PALETTE.wallPeach, PALETTE.wallSage];
+  const ROOFS = [PALETTE.roofClay, PALETTE.roofRed, PALETTE.roofSlate];
+  const rotated = (x, z, angle, hx, hz) => [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz], [0, 0]].map(([lx, lz]) => {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    return [x + c * lx + s * lz, z - s * lx + c * lz];
+  });
+  // Finds a spot for a footprint of half-sizes (hx, hz): clear of earlier buildings, on the grass, not too steep.
+  const spot = (hx, hz, maxSlope) => {
+    const radius = Math.hypot(hx, hz) + 0.015;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const a = rand() * Math.PI * 2, rr = 0.06 + rand() * 0.42;
+      const x = Math.cos(a) * rr, z = Math.sin(a) * rr, angle = rand() * Math.PI * 2;
+      if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + radius + 0.02)) continue;
+      const ys = rotated(x, z, angle, hx, hz).map(([px, pz]) => (Math.hypot(px, pz) < 0.6 ? ground(px, pz) : -Infinity));
+      if (ys.some((y) => !Number.isFinite(y)) || Math.max(...ys) - Math.min(...ys) > maxSlope) continue;
+      taken.push({ x, z, r: radius });
+      return { x, z, angle, y0: Math.min(...ys) - 0.015, top: Math.max(...ys) };
+    }
+    return null;
+  };
+  const build = (w, d, wh, rh, wall, roof, chimney) => {
+    const k = BUILDING_SCALE;
+    w *= k; d *= k; wh *= k; rh *= k;
+    const s = spot(w / 2, d / 2, 0.09);
+    if (s) house(parts, { x: s.x, z: s.z, angle: s.angle, w, d, y0: s.y0, y1: s.top + wh, rh, wall, roof, chimney });
+  };
+  if (barn) build(0.13, 0.08, 0.05, 0.045, PALETTE.barnWall, PALETTE.barnRoof, 0);
+  const count = houses[0] + Math.floor(rand() * (houses[1] - houses[0] + 1));
+  for (let i = 0; i < count; i++) {
+    build(0.07 + rand() * 0.03, 0.05 + rand() * 0.02, 0.035 + rand() * 0.01, 0.03 + rand() * 0.01,
+      pick(WALLS), pick(ROOFS), rand() < 0.65 ? (rand() < 0.5 ? 1 : -1) : 0);
+  }
+  const crops = [PALETTE.fieldWheat, PALETTE.fieldHay, PALETTE.fieldPlough, PALETTE.fieldGreen];
+  for (let i = 0; i < fields; i++) {
+    const a = 0.09 + rand() * 0.03, b = 0.07 + rand() * 0.03;
+    const s = spot(a, b, 1);
+    if (!s) continue;
+    const k = Math.floor(rand() * 4);
+    field(parts, ground, { x: s.x, z: s.z, angle: s.angle, a, b, colors: [crops[k], crops[(k + 1) % 4], crops[(k + 2) % 4]] });
+  }
+  return taken;
+}
+
+// `settlement` ({ houses: [min, max], barn, fields }) makes an inhabited island; omitted, a wild one with only trees.
+function islandGeometry(seed, settlement = null) {
   const rand = rng(seed);
   const parts = [part(jitter(new THREE.CylinderGeometry(1.12, 1.3, 0.3, 11), 0.1, rand), PALETTE.sand)];
   const hillY = 0.35 + rand() * 0.35;
   const hill = new THREE.IcosahedronGeometry(1, 1);
   hill.scale(0.95, hillY, 0.95);
-  parts.push(part(jitter(hill, 0.14, rand), PALETTE.grass));
+  const hillPart = part(jitter(hill, 0.14, rand), PALETTE.grass);
+  parts.push(hillPart);
+  const taken = settlement ? settle(parts, surfaceHeight(hillPart), seed, settlement) : [];
   const trees = 4 + Math.floor(rand() * 6);
   for (let i = 0; i < trees; i++) {
     const a = rand() * Math.PI * 2;
     const r = Math.sqrt(rand()) * 0.65;
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
+    if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + 0.1)) continue;
     const y = hillY * Math.sqrt(Math.max(0, 1 - (r / 0.95) ** 2)) - 0.04;
     const h = 0.22 + rand() * 0.16;
     const crown = new THREE.ConeGeometry(0.09 + rand() * 0.05, h, 6);
@@ -247,7 +416,12 @@ export class World {
     const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.land = new TiledProps(scene, {
       tileSize: 420, radius: 3, salt: 1, material: solid,
-      variants: [islandGeometry(11), islandGeometry(23), islandGeometry(37), spireGeometry(5), spireGeometry(9)],
+      variants: [
+        islandGeometry(11), islandGeometry(23), islandGeometry(37), // 0-2: wild, trees only
+        islandGeometry(52, { houses: [1, 2], barn: true, fields: 2 }), // 3: farm
+        islandGeometry(67, { houses: [3, 4], barn: false, fields: 1 }), // 4: village
+        spireGeometry(5), spireGeometry(9), // 5-6
+      ],
       place(rand, x0, z0, size) {
         const items = [];
         const n = rand() < 0.4 ? 0 : rand() < 0.8 ? 1 : 2;
@@ -256,7 +430,7 @@ export class World {
           const r = spire ? 8 + rand() * 8 : 28 + rand() * 45;
           const h = spire ? 60 + rand() * 90 : r * (0.7 + rand() * 0.5);
           items.push({
-            variant: spire ? 3 + Math.floor(rand() * 2) : Math.floor(rand() * 3),
+            variant: spire ? 5 + Math.floor(rand() * 2) : rand() < 0.5 ? 3 + Math.floor(rand() * 2) : Math.floor(rand() * 3),
             position: new THREE.Vector3(x0 + rand() * size, spire ? -2 : -1, z0 + rand() * size),
             rotation: yRotation(rand),
             scale: new THREE.Vector3(r, h, r),

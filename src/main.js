@@ -1,6 +1,7 @@
 // Paper Plane: free flight by tilting the Magic Remote. No score, no timer; rings are just there to fly through.
 import * as THREE from 'three';
 import { World } from './world.js';
+import { Birds } from './birds.js';
 import { createPlaneMesh, Trails } from './plane.js';
 import { Rings } from './rings.js';
 import { Input } from './input.js';
@@ -43,6 +44,7 @@ addEventListener('resize', () => {
 });
 
 const world = new World(scene);
+const birds = new Birds(scene);
 const plane = createPlaneMesh();
 scene.add(plane);
 const trails = new Trails(scene);
@@ -245,6 +247,7 @@ function frame(now) {
   trails.update(plane);
   placeCamera(dt);
   world.update(dt, camera, plane.position);
+  birds.update(dt, plane.position);
   renderer.render(scene, camera);
   updateHud();
 
@@ -263,7 +266,7 @@ setInterval(() => report('status', {
   bank: +input.bank.toFixed(2), pitch: +input.pitch.toFixed(2), throttle: +input.throttle.toFixed(2),
 }), 5000);
 
-if (debug) window.__game = { flight, rings, input, camera, sound, state: () => ({ state }) };
+if (debug) window.__game = { flight, rings, input, camera, sound, world, birds, state: () => ({ state }) };
 report('launch', { launch, ua: navigator.userAgent, antialias });
 placeCamera(0);
 showMenu('title');

@@ -1,0 +1,180 @@
+// A few small flocks of birds gliding around the player: one InstancedMesh (one draw call, 14 triangles per bird).
+// Flapping happens in the vertex shader (per-bird phase, with occasional glides); flocks wander on slow curves and
+// are moved to a spot far ahead of the player, inside the fog, once they fall too far behind.
+import * as THREE from 'three';
+
+const FLOCK_SIZES = [5, 4, 6, 3];
+const BIRD_COUNT = FLOCK_SIZES.reduce((a, b) => a + b, 0);
+const WINGSPAN = 3.4;            // half span in world units; the geometry is built with a half span of 1
+const RECYCLE_DIST = 900;
+const SPAWN_MIN = 650;
+const SPAWN_MAX = 850;
+const MIN_ALT = 40;
+const MAX_ALT = 200;
+const TINTS = [0x3a424d, 0x8e96a1, 0xf4eee6, 0x56606c];
+
+const rand = (a, b) => a + Math.random() * (b - a);
+
+// Body, tail and two swept two-piece wings, built around the origin facing -Z. Vertex colours darken the wing tips.
+function birdGeometry() {
+  const pos = [];
+  const col = [];
+  const tri = (a, b, c, ca, cb, cc) => { pos.push(...a, ...b, ...c); col.push(ca, ca, ca, cb, cb, cb, cc, cc, cc); };
+
+  const nose = [0, 0, -0.55], tail = [0, 0, 0.5], top = [0, 0.1, -0.1], bottom = [0, -0.09, -0.1];
+  const left = [-0.1, 0, -0.1], right = [0.1, 0, -0.1];
+  const body = 0.85;
+  tri(nose, top, right, body, body, body);
+  tri(nose, right, bottom, body, body, body);
+  tri(nose, bottom, left, body, body, body);
+  tri(nose, left, top, body, body, body);
+  tri(tail, right, top, body, body, body);
+  tri(tail, bottom, right, body, body, body);
+  tri(tail, left, bottom, body, body, body);
+  tri(tail, top, left, body, body, body);
+  tri([0, 0, 0.4], [-0.2, 0, 0.78], [0.2, 0, 0.78], 0.7, 0.7, 0.7);
+
+  for (const s of [-1, 1]) {
+    const rootF = [0, 0.02, -0.3], rootB = [0, 0.02, 0.3];
+    const midF = [s * 0.5, 0.03, -0.2], midB = [s * 0.5, 0.03, 0.4];
+    const tip = [s * 1, 0.04, 0.25];
+    tri(rootF, rootB, midB, 1, 1, 0.95);
+    tri(rootF, midB, midF, 1, 0.95, 0.95);
+    tri(midF, midB, tip, 0.95, 0.95, 0.5);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export class Birds {
+  constructor(scene) {
+    const geo = birdGeometry();
+    const phase = new Float32Array(BIRD_COUNT);
+    for (let i = 0; i < BIRD_COUNT; i++) phase[i] = Math.random() * Math.PI * 2;
+    geo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(phase, 1));
+
+    this.uniforms = { uTime: { value: 0 } };
+    const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.uniforms.uTime;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aPhase;\nuniform float uTime;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          float wingSpan = max(abs(position.x) - 0.12, 0.0);
+          float glideWave = sin(uTime * 0.45 + aPhase * 0.37);
+          float flapping = smoothstep(-0.55, -0.2, glideWave);
+          float wingAngle = 0.12 + flapping * sin(uTime * 4.5 + aPhase) * 0.75;
+          transformed.y += (wingSpan * 0.5 + wingSpan * wingSpan * 0.6) * wingAngle;`);
+    };
+
+    this.mesh = new THREE.InstancedMesh(geo, material, BIRD_COUNT);
+    this.mesh.frustumCulled = false;
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(this.mesh);
+
+    // Flocks and per-bird formation slots (side, back, up offsets in the flock's frame, in world units).
+    this.flocks = [];
+    this.slots = new Float32Array(BIRD_COUNT * 3);
+    this.wobble = new Float32Array(BIRD_COUNT);
+    this.scales = new Float32Array(BIRD_COUNT);
+    const color = new THREE.Color();
+    let n = 0;
+    FLOCK_SIZES.forEach((size, f) => {
+      this.flocks.push({
+        first: n, size, x: 0, y: 0, z: 0, heading: 0, speed: rand(13, 19), turn: 0, bank: 0,
+        baseAlt: 0, phase: Math.random() * 100, weave: rand(0.05, 0.1),
+      });
+      for (let k = 0; k < size; k++, n++) {
+        const side = k % 2 ? 1 : -1;
+        const rank = Math.ceil(k / 2);
+        this.slots[n * 3] = side * rank * 9 + rand(-3, 3) * (k ? 1 : 0);
+        this.slots[n * 3 + 1] = rand(-3, 3);
+        this.slots[n * 3 + 2] = rank * 8 + rand(-3, 3);
+        this.wobble[n] = Math.random() * 100;
+        this.scales[n] = WINGSPAN * rand(0.88, 1.15);
+        color.set(TINTS[f % TINTS.length]).multiplyScalar(rand(0.92, 1.08));
+        this.mesh.setColorAt(n, color);
+      }
+    });
+    this.mesh.instanceColor.needsUpdate = true;
+
+    this.time = 0;
+    this.placed = false;
+    this.fx = 0; this.fz = -1;          // smoothed direction the player is flying (xz)
+    this.px = 0; this.pz = 0;           // player position last frame
+    this._pos = new THREE.Vector3();
+    this._scale = new THREE.Vector3();
+    this._quat = new THREE.Quaternion();
+    this._euler = new THREE.Euler();
+    this._matrix = new THREE.Matrix4();
+  }
+
+  // Puts a flock at a random spot at the given distance range, within `spread` radians of the player's direction.
+  place(flock, focus, minDist, maxDist, spread) {
+    const a = Math.atan2(-this.fx, -this.fz) + rand(-spread, spread);   // bearing, 0 = towards -Z
+    const d = rand(minDist, maxDist);
+    flock.x = focus.x - Math.sin(a) * d;
+    flock.z = focus.z - Math.cos(a) * d;
+    flock.baseAlt = rand(MIN_ALT, MAX_ALT);
+    flock.y = flock.baseAlt;
+    // Head roughly towards the player's neighbourhood so the flock crosses the view instead of flying away.
+    flock.heading = Math.atan2(-(focus.x - flock.x), -(focus.z - flock.z)) + rand(-1.2, 1.2);
+  }
+
+  update(dt, focus) {
+    dt = Math.min(dt, 0.1);
+    this.time += dt;
+    this.uniforms.uTime.value = this.time;
+
+    if (!this.placed) {
+      this.px = focus.x; this.pz = focus.z;
+      for (const f of this.flocks) this.place(f, focus, 250, SPAWN_MAX, 1.6);
+      this.placed = true;
+    }
+    const mx = focus.x - this.px;
+    const mz = focus.z - this.pz;
+    const m2 = mx * mx + mz * mz;
+    if (m2 > 1e-6) {
+      const inv = 1 / Math.sqrt(m2);
+      const k = Math.min(1, dt * 1.5);
+      this.fx += (mx * inv - this.fx) * k;
+      this.fz += (mz * inv - this.fz) * k;
+    }
+    this.px = focus.x; this.pz = focus.z;
+
+    const pos = this._pos, scale = this._scale, quat = this._quat, euler = this._euler, matrix = this._matrix;
+    const t = this.time;
+    for (const f of this.flocks) {
+      const dx = f.x - focus.x, dz = f.z - focus.z;
+      if (dx * dx + dz * dz > RECYCLE_DIST * RECYCLE_DIST) this.place(f, focus, SPAWN_MIN, SPAWN_MAX, 1.1);
+
+      f.turn = 0.12 * Math.sin(t * f.weave + f.phase);
+      f.heading += f.turn * dt;
+      f.bank += (f.turn * 3 - f.bank) * Math.min(1, dt * 1.5);
+      f.x -= Math.sin(f.heading) * f.speed * dt;
+      f.z -= Math.cos(f.heading) * f.speed * dt;
+      f.y = f.baseAlt + Math.sin(t * 0.1 + f.phase) * 12;
+
+      const sh = Math.sin(f.heading), ch = Math.cos(f.heading);
+      for (let i = f.first; i < f.first + f.size; i++) {
+        const w = t * 0.6 + this.wobble[i];
+        const side = this.slots[i * 3] + Math.sin(w) * 1.5;
+        const up = this.slots[i * 3 + 1] + Math.sin(w * 1.3 + 1) * 1.2;
+        const back = this.slots[i * 3 + 2] + Math.sin(w * 0.8 + 2) * 1.5;
+        // right = (cos h, 0, -sin h), behind = (sin h, 0, cos h)
+        pos.set(f.x + ch * side + sh * back, f.y + up, f.z - sh * side + ch * back);
+        euler.set(Math.sin(w * 1.3) * 0.05, f.heading + Math.sin(w) * 0.04, f.bank + Math.sin(w * 0.8) * 0.08, 'YXZ');
+        quat.setFromEuler(euler);
+        const s = this.scales[i];
+        scale.set(s, s, s);
+        matrix.compose(pos, quat, scale);
+        this.mesh.setMatrixAt(i, matrix);
+      }
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
