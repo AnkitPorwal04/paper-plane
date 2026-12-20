@@ -14,7 +14,7 @@
 //   clouds: { colors, puffs: [min, max] }, mountains: { far: [top, bottom], near: [top, bottom] },
 //   rings: { geometry(), target, next }: ring mesh and material settings for the ring to fly through and the ones after;
 //   trail: 'contrails' or 'rainbow'; plane: { faces: [left wing, right wing, keel], emissive } (see plane.js);
-//   creatures: 'birds' or 'butterflies' (see birds.js); sound: 'calm' or 'musicbox' (see audio.js).
+//   creatures: 'birds' or 'butterflies' (see birds.js); sound: 'calm' or 'musicbox' (see audio.js); balloons: true for candy hot-air balloons (see balloons.js).
 // }
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -118,6 +118,7 @@ const islands = {
   plane: { faces: [0xfbf8f0, 0xf1ece0, 0xd9d2c2], emissive: 0x8f887a },
   creatures: 'birds',
   sound: 'calm',
+  balloons: false,
 };
 
 // ---------------------------------------------------------------- candy kingdom
@@ -509,6 +510,7 @@ const candy = {
   plane: { faces: [0xffd2e6, 0xffc2dc, 0xf0a2c4], emissive: 0xa0667e },
   creatures: 'butterflies',
   sound: 'musicbox',
+  balloons: true,
 };
 
 export const SCENES = { islands, candy };

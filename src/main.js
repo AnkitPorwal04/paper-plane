@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { World } from './world.js';
 import { SCENES, SCENE_ORDER } from './scenes.js';
 import { Birds } from './birds.js';
+import { Balloons } from './balloons.js';
 import { createPlaneMesh, paintPlane, createTrails } from './plane.js';
 import { Rings } from './rings.js';
 import { Input } from './input.js';
@@ -51,6 +52,7 @@ const phaseParam = launch.phase ?? query.get('phase');
 let sceneId = [launch.scene, query.get('scene'), localStorage.getItem('scene')].find((id) => SCENES[id]) ?? SCENE_ORDER[0];
 let world = new World(scene, SCENES[sceneId], { dayLength, phase: phaseParam == null ? undefined : Number(phaseParam) });
 let birds = new Birds(scene, SCENES[sceneId].creatures);
+let balloons = SCENES[sceneId].balloons ? new Balloons(scene) : null;
 const plane = createPlaneMesh(SCENES[sceneId].plane);
 scene.add(plane);
 let trails = createTrails(scene, SCENES[sceneId].trail);
@@ -90,6 +92,8 @@ function nextScene(button) {
   paintPlane(plane, SCENES[sceneId].plane);
   birds.dispose();
   birds = new Birds(scene, SCENES[sceneId].creatures);
+  balloons?.dispose();
+  balloons = SCENES[sceneId].balloons ? new Balloons(scene) : null;
   sound.setStyle(SCENES[sceneId].sound);
   if (state !== 'title') rings.reset(flight);
   button.textContent = sceneLabel();
@@ -293,6 +297,7 @@ function frame(now) {
   placeCamera(dt);
   world.update(dt, camera, plane.position);
   birds.update(dt, plane.position);
+  balloons?.update(dt, plane.position);
   renderer.render(scene, camera);
   updateHud();
 
