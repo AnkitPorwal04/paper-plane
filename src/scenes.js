@@ -7,7 +7,8 @@
 //   spire: { build(seed, variant): unit-height geometry; radiusAt(k): its radius at height fraction k, in units of
 //            the instance's x scale (the plane is pushed out of it); scale(rand): instance scale; minScale },
 //   clouds: { colors, puffs: [min, max] }, mountains: { far: [top, bottom], near: [top, bottom] },
-//   rings: { geometry(), target, next }: ring mesh and material settings for the ring to fly through and the ones after.
+//   rings: { geometry(), target, next }: ring mesh and material settings for the ring to fly through and the ones after;
+//   trail: 'contrails' or 'rainbow'; plane: { faces: [left wing, right wing, keel], emissive } (see plane.js).
 // }
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -103,6 +104,8 @@ const islands = {
     target: { color: 0xffc83d, emissive: 0xff8a00, emissiveIntensity: 0.6 },
     next: { color: 0xfff0c0, emissive: 0xffcf73, emissiveIntensity: 0.3, transparent: true, opacity: 0.5 },
   },
+  trail: 'contrails',
+  plane: { faces: [0xfbf8f0, 0xf1ece0, 0xd9d2c2], emissive: 0x8f887a },
 };
 
 // ---------------------------------------------------------------- candy kingdom
@@ -302,6 +305,8 @@ const candy = {
     target: { vertexColors: true, emissive: 0xff7fb0, emissiveIntensity: 0.25 },
     next: { vertexColors: true, emissive: 0xffd6e6, emissiveIntensity: 0.15, transparent: true, opacity: 0.55 },
   },
+  trail: 'rainbow',
+  plane: { faces: [0xffd2e6, 0xffc2dc, 0xf0a2c4], emissive: 0xa0667e },
 };
 
 export const SCENES = { islands, candy };
