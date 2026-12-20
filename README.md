@@ -9,10 +9,10 @@ Built with three.js, bundled into a single classic script by esbuild and package
 - Magic Remote motion controls: roll to bank and turn, tip up or down to climb or dive, wheel for speed, OK to re-centre, Back to pause. Up/Down can be inverted from the menu.
 - Two scenes, picked from the menu and remembered:
   - Islands: an endless archipelago with villages, forests and fields, rock spires, golden rings.
-  - Candy Kingdom: frosting islands on cookie shores in a soda sea, gumdrop hills, gingerbread houses with icing roofs, lollipops (giant swirl ones too), gumdrops, candy-cane spires, pink cotton-candy clouds, donut rings.
-- Small bird flocks in every scene.
+  - Candy Kingdom: frosting islands on cookie shores in a soda sea, gumdrop hills, gingerbread houses with icing roofs, a candy castle on some big islands, lollipops (giant swirl ones too) and little candy canes that sway in the wind, gumdrops, candy-cane spires, pink cotton-candy clouds, pastel butterflies instead of birds, a light pink plane with a rainbow trail, and donut rings that burst into sprinkle confetti.
+- Small flocks of birds (Islands) or butterflies (Candy Kingdom).
 - 10-minute day-night cycle with a moving sun, twilight colours, stars, a moon and the occasional shooting star.
-- Generative calm music, speed-following wind and a ring chime (Web Audio, no files). Music and sounds can be switched off.
+- Generative music (calm pads and bells on Islands, a music-box arpeggio in the Candy Kingdom), speed-following wind, and a chime or a bubbly pop for each ring (Web Audio, no files). Music and sounds can be switched off.
 - Terrain avoidance: the plane climbs over land ahead and slides around spires.
 - Mouse or arrow keys work in a desktop browser.
 
@@ -26,7 +26,7 @@ npm run serve       # build and serve dist/ on http://localhost:5173 (add ?debug
 
 Testing helpers in the browser: `?scene=islands|candy` picks the scene, `?day=<seconds>` sets the day length, `?phase=<0..1>` the time of day (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight), `?aa=0` turns antialiasing off.
 
-A scene is one entry in `src/scenes.js`: its sky colours through the day, an island kit (colours and props for `src/landscape.js`), spires, clouds, mountains and ring style.
+A scene is one entry in src/scenes.js: its sky colours through the day, an island kit (colours, hills and props for src/landscape.js), the land layout, spires, clouds, mountains, ring style, trail, plane colours, creatures and sound style. The outermost ring of tiles draws islands without props and lower-detail clouds to save triangles on the TV.
 
 ## Deploy to the TV
 
