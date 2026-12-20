@@ -1,0 +1,12 @@
+{
+  "id": "com.rogger.paperplane",
+  "version": "0.1.0",
+  "vendor": "Rogger",
+  "type": "web",
+  "main": "index.html",
+  "title": "Paper Plane",
+  "icon": "icon.png",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "requiredACG": ["mrcu.query", "mrcu.operation"]
+}

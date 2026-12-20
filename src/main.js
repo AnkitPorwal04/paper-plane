@@ -1,0 +1,272 @@
+// Paper Plane: glide through golden rings by tilting the Magic Remote.
+import * as THREE from 'three';
+import { World } from './world.js';
+import { createPlaneMesh, Trails } from './plane.js';
+import { Rings } from './rings.js';
+import { Input } from './input.js';
+import { FLIGHT, createFlightState, stepFlight } from './flight.js';
+
+const launch = JSON.parse(window.webOSSystem?.launchParams || window.PalmSystem?.launchParams || '{}');
+const query = new URLSearchParams(location.search);
+const debug = !!launch.debug || query.has('debug');
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------- telemetry (dev builds: posts to the collector on the Mac)
+const COLLECTOR = __COLLECTOR__;
+const SESSION = new Date().toISOString().replace(/[:.]/g, '-');
+const queue = [];
+function report(type, data = {}) {
+  if (!COLLECTOR) return;
+  queue.push({ type, at: Date.now(), ...data });
+  if (queue.length > 200) queue.shift();
+}
+setInterval(() => {
+  if (!COLLECTOR || !queue.length) return;
+  const batch = queue.splice(0);
+  fetch(`${COLLECTOR}/log?session=paperplane-${SESSION}`, { method: 'POST', body: JSON.stringify(batch) }).catch(() => {});
+}, 2000);
+addEventListener('error', (e) => report('error', { message: e.message, src: e.filename, line: e.lineno }));
+
+// ---------------------------------------------------------------- scene
+const antialias = launch.aa !== false && query.get('aa') !== '0';
+const renderer = new THREE.WebGLRenderer({ antialias, powerPreference: 'high-performance' });
+renderer.setPixelRatio(1);
+renderer.setSize(innerWidth, innerHeight);
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 2600);
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const world = new World(scene);
+const plane = createPlaneMesh();
+scene.add(plane);
+const trails = new Trails(scene);
+const rings = new Rings(scene);
+const input = new Input({ invertPitch: localStorage.getItem('invertPitch') === '1' });
+input.motion.start();
+
+const flight = createFlightState();
+const AUTOPILOT = { bank: 0.22, pitch: 0, throttle: 0.35 };
+const START_TIME = 30;
+const RING_BONUS = 4;
+const MAX_TIME = 60;
+let state = 'title';
+let score = 0;
+let timeLeft = 0;
+let best = Number(localStorage.getItem('best') || 0);
+let newBest = false;
+
+// ---------------------------------------------------------------- menus
+const HELP = 'Tilt the remote: roll to turn, tip up or down to climb or dive · Wheel: speed · OK: re-centre · Back: pause';
+const pitchLabel = () => `Up/Down: ${input.invertPitch ? 'Inverted' : 'Normal'}`;
+function togglePitch(button) {
+  input.invertPitch = !input.invertPitch;
+  localStorage.setItem('invertPitch', input.invertPitch ? '1' : '0');
+  button.textContent = pitchLabel();
+}
+function exitApp() {
+  input.motion.stop();
+  if (window.webOS?.platformBack) window.webOS.platformBack();
+  else window.close();
+}
+const MENUS = {
+  title: () => ({ title: 'Paper Plane', subtitle: 'Fly through the golden rings. Each one adds time.', buttons: [['Start', start], [pitchLabel(), togglePitch]] }),
+  pause: () => ({ title: 'Paused', subtitle: `${score} rings so far`, buttons: [['Resume', resume], [pitchLabel(), togglePitch], ['Quit', exitApp]] }),
+  over: () => ({
+    title: `${score} ring${score === 1 ? '' : 's'}`,
+    subtitle: newBest ? 'New best!' : `Best: ${best}`,
+    buttons: [['Fly Again', start], ['Quit', exitApp]],
+  }),
+};
+
+function showMenu(name) {
+  const m = MENUS[name]();
+  $('title').textContent = m.title;
+  $('subtitle').textContent = m.subtitle;
+  $('help').textContent = HELP;
+  const box = $('buttons');
+  box.replaceChildren(...m.buttons.map(([label, fn]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.addEventListener('click', () => fn(b));
+    return b;
+  }));
+  $('overlay').classList.add('show');
+  document.body.classList.remove('playing');
+  box.firstChild.focus();
+}
+function hideMenu() {
+  $('overlay').classList.remove('show');
+  document.activeElement?.blur();
+}
+const menuOpen = () => $('overlay').classList.contains('show');
+
+let toastTimer = 0;
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2200);
+}
+
+function start() {
+  input.recentre();
+  score = 0;
+  timeLeft = START_TIME;
+  newBest = false;
+  rings.reset(flight);
+  hideMenu();
+  state = 'play';
+  document.body.classList.add('playing');
+  toast('Centred: hold the remote like this to fly level');
+  report('start');
+}
+function resume() {
+  hideMenu();
+  state = 'play';
+  document.body.classList.add('playing');
+}
+function pause() {
+  state = 'pause';
+  showMenu('pause');
+}
+function gameOver() {
+  state = 'over';
+  newBest = score > best;
+  if (newBest) { best = score; localStorage.setItem('best', String(best)); }
+  report('over', { score });
+  showMenu('over');
+}
+
+input.on('ok', () => {
+  if (menuOpen()) {
+    const el = document.activeElement;
+    (el?.tagName === 'BUTTON' ? el : $('buttons').firstChild)?.click();
+    return;
+  }
+  if (state === 'play') { input.recentre(); toast('Re-centred'); }
+});
+input.on('back', () => {
+  if (state === 'play') pause();
+  else if (state === 'pause') resume();
+  else exitApp();
+});
+addEventListener('keydown', (e) => {
+  if (!menuOpen() || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  const buttons = [...$('buttons').children];
+  const i = buttons.indexOf(document.activeElement);
+  const next = e.key === 'ArrowDown' ? Math.min(buttons.length - 1, i + 1) : Math.max(0, i - 1);
+  buttons[next].focus();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (state === 'play') pause();
+    input.motion.stop();
+  } else {
+    input.motion.start();
+  }
+});
+
+// ---------------------------------------------------------------- loop
+const camTarget = new THREE.Vector3();
+const look = new THREE.Vector3();
+const projected = new THREE.Vector3();
+function placeCamera(dt) {
+  const h = flight.heading;
+  camTarget.set(flight.x + Math.sin(h) * 17, flight.y + 5.5 - Math.sin(flight.pitch) * 6, flight.z + Math.cos(h) * 17);
+  if (dt === 0) camera.position.copy(camTarget);
+  else camera.position.lerp(camTarget, 1 - Math.exp(-4 * dt));
+  look.set(flight.x - Math.sin(h) * 12, flight.y + 1.5 + Math.sin(flight.pitch) * 8, flight.z - Math.cos(h) * 12);
+  camera.lookAt(look);
+  camera.rotateZ(-flight.bank * 0.35);
+  const fov = 56 + ((flight.speed - FLIGHT.minSpeed) / (FLIGHT.maxSpeed - FLIGHT.minSpeed)) * 14;
+  if (Math.abs(fov - camera.fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
+}
+
+const hudCache = {};
+function setText(id, text) {
+  if (hudCache[id] === text) return;
+  hudCache[id] = text;
+  $(id).textContent = text;
+}
+
+function updateHud() {
+  setText('scoreVal', String(score));
+  const secs = Math.ceil(timeLeft);
+  setText('timer', String(secs));
+  $('timer').classList.toggle('low', secs <= 5);
+  $('speedFill').style.width = `${((flight.speed - FLIGHT.minSpeed) / (FLIGHT.maxSpeed - FLIGHT.minSpeed)) * 100}%`;
+  $('hint').classList.toggle('show', state === 'play' && input.stalled);
+
+  const ring = rings.current;
+  const arrow = $('arrow');
+  if (state !== 'play' || !ring) { arrow.style.display = 'none'; return; }
+  projected.copy(ring.position).project(camera);
+  const behind = projected.z > 1;
+  if (!behind && Math.abs(projected.x) < 0.9 && Math.abs(projected.y) < 0.85) { arrow.style.display = 'none'; return; }
+  let x = projected.x;
+  let y = projected.y;
+  if (behind) { x = -x; y = -y; }
+  const angle = Math.atan2(y, x);
+  arrow.style.display = 'block';
+  arrow.style.left = `${50 + Math.cos(angle) * 42}%`;
+  arrow.style.top = `${50 - Math.sin(angle) * 38}%`;
+  arrow.style.transform = `translate(-50%, -50%) rotate(${-angle}rad)`;
+}
+
+let last = performance.now();
+let frames = 0;
+let fpsAt = last;
+let fps = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  input.update(now);
+  if (state !== 'pause') stepFlight(flight, state === 'play' ? input : AUTOPILOT, dt);
+  plane.position.set(flight.x, flight.y, flight.z);
+  plane.rotation.set(flight.pitch, flight.heading, -flight.bank, 'YXZ');
+
+  if (state === 'play') {
+    timeLeft -= dt;
+    const got = rings.update(plane.position, dt, now / 1000);
+    if (got) {
+      score += got;
+      timeLeft = Math.min(MAX_TIME, timeLeft + RING_BONUS * got);
+      $('score').classList.remove('pop');
+      void $('score').offsetWidth;
+      $('score').classList.add('pop');
+    }
+    if (timeLeft <= 0) { timeLeft = 0; gameOver(); }
+  }
+
+  trails.update(plane);
+  placeCamera(dt);
+  world.update(dt, camera, plane.position);
+  renderer.render(scene, camera);
+  updateHud();
+
+  frames++;
+  if (now - fpsAt >= 1000) {
+    fps = Math.round((frames * 1000) / (now - fpsAt));
+    frames = 0;
+    fpsAt = now;
+    if (debug) setText('fps', `${fps} fps · ${renderer.info.render.calls} calls · ${Math.round(renderer.info.render.triangles / 1000)}k tris · ${input.source}`);
+  }
+}
+
+setInterval(() => report('status', {
+  state, fps, score, source: input.source, stalled: input.stalled, antialias,
+  calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
+  bank: +input.bank.toFixed(2), pitch: +input.pitch.toFixed(2), throttle: +input.throttle.toFixed(2),
+}), 5000);
+
+if (debug) window.__game = { flight, rings, input, camera, state: () => ({ state, score, timeLeft }) };
+report('launch', { launch, ua: navigator.userAgent, antialias });
+placeCamera(0);
+showMenu('title');
+requestAnimationFrame(frame);

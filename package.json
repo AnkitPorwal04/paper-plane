@@ -1,0 +1,22 @@
+{
+  "name": "paper-plane",
+  "private": true,
+  "type": "module",
+  "description": "Low-poly paper plane glider for LG webOS TVs, steered by tilting the Magic Remote",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/",
+    "serve": "npm run build && python3 -m http.server 5173 -d dist",
+    "collector": "node scripts/collector.mjs",
+    "package": "npm run build && rm -rf out && ares-package dist -o out",
+    "install-tv": "sh scripts/install-tv.sh",
+    "launch": "sh scripts/install-tv.sh launch",
+    "deploy": "npm run package && npm run install-tv && npm run launch"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

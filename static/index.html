@@ -1,0 +1,61 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Paper Plane</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #f7c89b; font-family: "LG Smart UI", "Helvetica Neue", Arial, sans-serif; color: #fff; }
+    canvas { position: fixed; inset: 0; display: block; }
+    .hud { position: fixed; display: none; text-shadow: 0 2px 8px rgba(40, 30, 60, 0.45); pointer-events: none; }
+    body.playing .hud { display: block; }
+
+    #score { top: 48px; left: 64px; font-size: 64px; font-weight: 700; line-height: 1; transition: transform 0.15s; }
+    #score .label { display: block; font-size: 22px; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; opacity: 0.85; margin-bottom: 6px; }
+    #score.pop { animation: pop 0.35s ease-out; }
+    @keyframes pop { 40% { transform: scale(1.25); color: #ffe28a; } }
+
+    #timer { top: 40px; left: 50%; transform: translateX(-50%); font-size: 84px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    #timer.low { color: #ff8c6b; }
+
+    #speed { bottom: 56px; left: 64px; width: 280px; height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.25); overflow: hidden; }
+    #speedFill { height: 100%; width: 40%; background: linear-gradient(90deg, #fff3c4, #ffb347); }
+
+    #arrow { width: 0; height: 0; border-top: 22px solid transparent; border-bottom: 22px solid transparent; border-left: 40px solid #ffc83d; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35)); }
+
+    .note { position: fixed; left: 50%; transform: translateX(-50%); padding: 14px 28px; border-radius: 40px; background: rgba(30, 40, 70, 0.55); font-size: 28px; white-space: nowrap; opacity: 0; transition: opacity 0.3s; pointer-events: none; }
+    .note.show { opacity: 1; }
+    #hint { bottom: 120px; }
+    #toast { bottom: 190px; }
+
+    #overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(20, 30, 60, 0.15), rgba(20, 30, 60, 0.55)); }
+    #overlay.show { display: flex; }
+    .panel { text-align: center; text-shadow: 0 3px 14px rgba(30, 20, 60, 0.5); }
+    #title { margin: 0; font-size: 120px; font-weight: 800; letter-spacing: 0.02em; }
+    #subtitle { margin: 8px 0 40px; font-size: 34px; opacity: 0.92; }
+    #buttons { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+    #buttons button { min-width: 420px; padding: 18px 36px; border: 3px solid rgba(255, 255, 255, 0.7); border-radius: 48px; background: rgba(255, 255, 255, 0.12); color: #fff; font-family: inherit; font-size: 34px; font-weight: 600; line-height: 1; cursor: pointer; outline: none; }
+    #buttons button:focus, #buttons button:hover { background: #ffc83d; border-color: #ffc83d; color: #3a2a10; text-shadow: none; }
+    #help { margin-top: 48px; font-size: 24px; opacity: 0.85; }
+    #fps { position: fixed; top: 12px; right: 16px; font: 18px monospace; text-shadow: 0 1px 3px #000; }
+  </style>
+</head>
+<body>
+  <div id="score" class="hud"><span class="label">Rings</span><span id="scoreVal">0</span></div>
+  <div id="timer" class="hud">30</div>
+  <div id="speed" class="hud"><div id="speedFill"></div></div>
+  <div id="arrow" class="hud"></div>
+  <div id="hint" class="note">Move the remote a little to keep steering</div>
+  <div id="toast" class="note"></div>
+  <div id="fps"></div>
+  <div id="overlay">
+    <div class="panel">
+      <h1 id="title"></h1>
+      <p id="subtitle"></p>
+      <div id="buttons"></div>
+      <p id="help"></p>
+    </div>
+  </div>
+  <script src="vendor/webOSTV.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
