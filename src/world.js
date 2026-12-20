@@ -9,6 +9,8 @@ import { heightField, sampleField } from './terrain.js';
 import { rng, hash2, cloudGeometry } from './geometry.js';
 import { islandGeometry, largeIslandGeometry } from './landscape.js';
 import { Landmass } from './landmass.js';
+import { Roads } from './roads.js';
+import { OCEAN_SIZE, OCEAN_CELLS, WATER_STEP, waveShader } from './water.js';
 
 function skyDome(sunDir) {
   const material = new THREE.ShaderMaterial({
@@ -109,17 +111,14 @@ function starField() {
 }
 
 function ocean(time) {
-  const geo = new THREE.PlaneGeometry(3600, 3600, 64, 64);
+  const geo = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, OCEAN_CELLS, OCEAN_CELLS);
   geo.rotateX(-Math.PI / 2);
   const material = new THREE.MeshLambertMaterial({ flatShading: true });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = time;
     shader.vertexShader = `uniform float uTime;\n${shader.vertexShader}`.replace(
       '#include <begin_vertex>',
-      `#include <begin_vertex>
-      vec4 wp = modelMatrix * vec4(transformed, 1.0);
-      transformed.y += sin(wp.x * 0.045 + uTime * 1.1) * 1.2 + cos(wp.z * 0.037 + uTime * 0.8) * 1.0
-        + sin((wp.x + wp.z) * 0.09 + uTime * 1.7) * 0.45;`,
+      `#include <begin_vertex>\n${waveShader}`,
     );
   };
   const mesh = new THREE.Mesh(geo, material);
@@ -257,6 +256,7 @@ export class World {
   buildLand(solid) {
     const { ground } = this.def;
     this.landmass = new Landmass(this.root, ground);
+    this.roads = new Roads(this.root, ground.height);
     const { variants, spires } = ground.props();
     this.spireVariants = new Set(spires);
     this.fields = variants.map((geo, i) => (this.spireVariants.has(i) ? null : heightField(geo)));
@@ -324,7 +324,7 @@ export class World {
   // Height of the land (world y) at (x, z): the terrain (land scenes) and the islands or props placed around the
   // player; -Infinity over open water in island scenes.
   groundHeight(x, z) {
-    let best = this.landmass ? this.landmass.height(x, z) : -Infinity;
+    let best = this.landmass ? this.roads.surfaceHeight(x, z, this.landmass.height(x, z)) : -Infinity;
     for (const it of this.land.items) {
       const field = this.fields[it.variant];
       if (!field) continue;
@@ -405,12 +405,12 @@ export class World {
     this.stars.position.copy(camera.position);
     this.far.position.set(x, 0, z);
     this.near.position.set(x, 0, z);
-    const cell = 3600 / 64;
-    this.ocean.position.set(Math.round(x / cell) * cell, 0, Math.round(z / cell) * cell);
+    this.ocean.position.set(Math.round(x / WATER_STEP) * WATER_STEP, 0, Math.round(z / WATER_STEP) * WATER_STEP);
     // Moonlight takes over once the sun is below the horizon.
     this.sun.position.copy(focus).addScaledVector(this.sunDir.y > -0.03 ? this.sunDir : this.moonDir, 200);
     this.sun.target.position.copy(focus);
     this.landmass?.update(focus.x, focus.z);
+    this.roads?.update(focus.x, focus.z);
     this.land.update(focus.x, focus.z);
     this.clouds.update(focus.x, focus.z);
   }

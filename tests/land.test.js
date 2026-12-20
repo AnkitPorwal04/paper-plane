@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SCENES } from '../src/scenes.js';
+import { roadX } from '../src/roads.js';
 import { rng, hash2 } from '../src/geometry.js';
 
 const ground = SCENES.candy.ground;
@@ -64,6 +65,57 @@ test('small props and houses never stand in a lake', () => {
         assert.ok(h > 0, `item variant ${item.variant} (ring ${item.ring}) at (${x.toFixed(1)}, ${z.toFixed(1)}) is under water at height ${h.toFixed(1)}`);
       }
     }
+  }
+});
+
+// The licorice road runs north–south at roadX(x0, z) with half width 7. Gingerbread villages line it: every house
+// stands 20–34 units to one side of the road at its own z (never on the road) on dry ground, staggered along the
+// road. Villages must still spawn.
+test('village houses line the road on dry ground', () => {
+  const { kinds } = ground.props();
+  const house = new Set(kinds.house);
+  let found = 0;
+  for (let tx = -10; tx <= 10; tx++) {
+    for (let tz = -10; tz <= 10; tz++) {
+      const x0 = tx * 420;
+      for (const item of ground.place(rng(hash2(tx, tz, 1)), x0, tz * 420, 420, ground.height)) {
+        if (!house.has(item.variant)) continue;
+        found++;
+        const { x, z } = item.position;
+        const d = Math.abs(x - roadX(x0, z));
+        assert.ok(d >= 20 - 1e-6 && d <= 34 + 1e-6, `house at (${x.toFixed(1)}, ${z.toFixed(1)}) is ${d.toFixed(1)} from the road at z ${z.toFixed(1)}, expected 20–34 to one side`);
+        assert.ok(ground.height(x, z) > 0, `house at (${x.toFixed(1)}, ${z.toFixed(1)}) is under water at height ${ground.height(x, z).toFixed(1)}`);
+      }
+    }
+  }
+  assert.ok(found > 0, `no village houses in ${21 * 21} tiles, villages stopped spawning`);
+});
+
+// Check the actual circular footprints against both edges of the winding road.
+test('landmarks and props stay clear of the road', () => {
+  const { kinds } = ground.props();
+  const nameOf = new Map();
+  for (const [kind, vs] of Object.entries(kinds)) for (const v of vs) nameOf.set(v, kind);
+  const footprint = { castle: 48, giant: 20, spire: 15, bear: 22 };
+  const found = { castle: 0, giant: 0, spire: 0, bear: 0, tree: 0 };
+  for (let tx = -15; tx <= 15; tx++) {
+    for (let tz = -15; tz <= 15; tz++) {
+      const x0 = tx * 420;
+      for (const item of ground.place(rng(hash2(tx, tz, 1)), x0, tz * 420, 420, ground.height)) {
+        const kind = nameOf.get(item.variant);
+        if (kind === 'house') continue;
+        const r = footprint[kind] ?? 4;
+        const { x, z } = item.position;
+        for (let dz = -r; dz <= r; dz += 2) {
+          const edge = Math.abs(x - roadX(x0, z + dz)) - 7;
+          assert.ok(edge > Math.sqrt(r * r - dz * dz), `${kind} at (${x}, ${z}) overlaps the road`);
+        }
+        found[footprint[kind] !== undefined ? kind : 'tree']++;
+      }
+    }
+  }
+  for (const [kind, n] of Object.entries(found)) {
+    assert.ok(n > 0, `no ${kind}s found in ${31 * 31} tiles, the test would be vacuous for ${kind}`);
   }
 });
 
