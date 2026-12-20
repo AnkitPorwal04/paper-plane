@@ -3,6 +3,7 @@
 // Budget from the G3 probe: ~1,000 draw calls and ~80k triangles hold 60 fps; this stays well under.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createLook, sampleLook, sunDirection, settingPhase } from './daynight.js';
 
 export const PALETTE = {
   zenith: 0x3a6db5,
@@ -31,6 +32,7 @@ export const PALETTE = {
   fieldPlough: 0xa9835a,
   fieldGreen: 0x62a64a,
 };
+// Live sun direction, moved by the day-night cycle in World.update.
 export const SUN_DIR = new THREE.Vector3(-0.45, 0.2, -0.87).normalize();
 
 function rng(seed) {
@@ -281,6 +283,8 @@ function skyDome() {
       below: { value: new THREE.Color(PALETTE.below) },
       sunColor: { value: new THREE.Color(PALETTE.sun) },
       sunDir: { value: SUN_DIR },
+      moonDir: { value: new THREE.Vector3() },
+      moonLevel: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -289,13 +293,16 @@ function skyDome() {
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }`,
     fragmentShader: /* glsl */ `
-      uniform vec3 zenith, horizon, below, sunColor, sunDir;
+      uniform vec3 zenith, horizon, below, sunColor, sunDir, moonDir;
+      uniform float moonLevel;
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
         vec3 col = d.y > 0.0 ? mix(horizon, zenith, pow(d.y, 0.5)) : mix(horizon, below, pow(-d.y, 0.35));
         float s = max(dot(d, sunDir), 0.0);
         col += sunColor * (pow(s, 900.0) * 3.0 + pow(s, 40.0) * 0.35 + pow(s, 6.0) * 0.18);
+        float m = max(dot(d, moonDir), 0.0);
+        col += vec3(0.85, 0.9, 1.0) * moonLevel * (smoothstep(0.9993, 0.9996, m) * 0.9 + pow(m, 60.0) * 0.12);
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,
@@ -338,6 +345,26 @@ function mountainBand(radius, minH, maxH, top, bottom, seed) {
   const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }));
   mesh.frustumCulled = false;
   return mesh;
+}
+
+// A dome of faint stars above the horizon; fades in at night.
+function starField() {
+  const rand = rng(99);
+  const positions = [];
+  while (positions.length < 700 * 3) {
+    const v = new THREE.Vector3(rand() * 2 - 1, rand(), rand() * 2 - 1);
+    if (v.lengthSq() > 1 || v.y < 0.06) continue;
+    v.normalize().multiplyScalar(2100);
+    positions.push(v.x, v.y, v.z);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const points = new THREE.Points(geo, new THREE.PointsMaterial({
+    color: 0xffffff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false,
+  }));
+  points.frustumCulled = false;
+  points.visible = false;
+  return points;
 }
 
 function ocean(time) {
@@ -398,20 +425,28 @@ class TiledProps {
 const yRotation = (rand) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * Math.PI * 2);
 
 export class World {
-  constructor(scene) {
+  // dayLength: seconds for a full day; phase: time of day in [0, 1) (0 sunrise, 0.25 noon, 0.5 sunset, 0.75 midnight).
+  constructor(scene, { dayLength = 600, phase = settingPhase(0.2) } = {}) {
+    this.scene = scene;
     this.time = { value: 0 };
+    this.dayLength = dayLength;
+    this.phase = phase;
+    this.look = createLook();
+    this.moonDir = new THREE.Vector3();
+    this.daylight = 1;
     scene.background = new THREE.Color(PALETTE.horizon);
     scene.fog = new THREE.Fog(PALETTE.horizon, 350, 1500);
 
-    scene.add(new THREE.HemisphereLight(0xc9dcff, 0x3d6b6a, 1.1));
+    this.hemi = new THREE.HemisphereLight(0xc9dcff, 0x3d6b6a, 1.1);
     this.sun = new THREE.DirectionalLight(0xffe0b5, 2.2);
-    scene.add(this.sun, this.sun.target);
+    scene.add(this.hemi, this.sun, this.sun.target);
 
     this.sky = skyDome();
+    this.stars = starField();
     this.far = mountainBand(2000, 90, 300, 0xc7b6c4, 0xe9c3a6, 7);
     this.near = mountainBand(1700, 50, 190, 0x8e9fbe, 0xd8b9a3, 11);
     this.ocean = ocean(this.time);
-    scene.add(this.sky, this.far, this.near, this.ocean);
+    scene.add(this.sky, this.stars, this.far, this.near, this.ocean);
 
     const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.land = new TiledProps(scene, {
@@ -442,6 +477,7 @@ export class World {
     const cloudMaterial = new THREE.MeshLambertMaterial({
       vertexColors: true, flatShading: true, emissive: 0xc4cde0, emissiveIntensity: 0.6,
     });
+    this.cloudMaterial = cloudMaterial;
     this.clouds = new TiledProps(scene, {
       tileSize: 380, radius: 3, salt: 2, material: cloudMaterial,
       variants: [cloudGeometry(3), cloudGeometry(17), cloudGeometry(29)],
@@ -462,15 +498,50 @@ export class World {
     });
   }
 
+  // Moves the sun and blends sky, fog, lights, water, haze, clouds, moon and stars for the time of day.
+  applyTimeOfDay() {
+    sunDirection(this.phase, SUN_DIR);
+    this.moonDir.copy(SUN_DIR).negate();
+    const look = sampleLook(SUN_DIR.y, this.look);
+    const u = this.sky.material.uniforms;
+    u.zenith.value.copy(look.zenith);
+    u.horizon.value.copy(look.horizon);
+    u.below.value.copy(look.below);
+    u.sunColor.value.copy(look.sun);
+    u.moonDir.value.copy(this.moonDir);
+    u.moonLevel.value = look.moon;
+    this.scene.fog.color.copy(look.horizon);
+    this.scene.background.copy(look.horizon);
+    this.hemi.color.copy(look.sky);
+    this.hemi.groundColor.copy(look.ground);
+    this.hemi.intensity = look.hemiI;
+    this.sun.color.copy(look.light);
+    // The light swaps from sun to moon at e = -0.03; fade it through zero there so shading doesn't jump.
+    this.sun.intensity = look.lightI * Math.min(1, Math.abs(SUN_DIR.y + 0.03) / 0.06);
+    this.ocean.material.color.copy(look.water);
+    this.ocean.material.emissive.copy(look.waterGlow);
+    this.far.material.color.copy(look.hazeFar);
+    this.near.material.color.copy(look.hazeNear);
+    this.cloudMaterial.emissive.copy(look.cloud);
+    this.cloudMaterial.emissiveIntensity = look.cloudI;
+    this.stars.material.opacity = look.stars;
+    this.stars.visible = look.stars > 0.01;
+    this.daylight = Math.max(0, Math.min(1, (SUN_DIR.y + 0.1) / 0.35));
+  }
+
   update(dt, camera, focus) {
     this.time.value += dt;
+    this.phase = (this.phase + dt / this.dayLength) % 1;
+    this.applyTimeOfDay();
     const { x, z } = camera.position;
     this.sky.position.copy(camera.position);
+    this.stars.position.copy(camera.position);
     this.far.position.set(x, 0, z);
     this.near.position.set(x, 0, z);
     const cell = 3600 / 90;
     this.ocean.position.set(Math.round(x / cell) * cell, 0, Math.round(z / cell) * cell);
-    this.sun.position.copy(focus).addScaledVector(SUN_DIR, 200);
+    // Moonlight takes over once the sun is below the horizon.
+    this.sun.position.copy(focus).addScaledVector(SUN_DIR.y > -0.03 ? SUN_DIR : this.moonDir, 200);
     this.sun.target.position.copy(focus);
     this.land.update(focus.x, focus.z);
     this.clouds.update(focus.x, focus.z);

@@ -43,7 +43,10 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-const world = new World(scene);
+// ?day=<seconds> and ?phase=<0..1> (or launch params dayLength/phase) override the day-night clock for testing.
+const dayLength = Number(launch.dayLength ?? query.get('day')) || undefined;
+const phaseParam = launch.phase ?? query.get('phase');
+const world = new World(scene, { dayLength, phase: phaseParam == null ? undefined : Number(phaseParam) });
 const birds = new Birds(scene);
 const plane = createPlaneMesh();
 scene.add(plane);
@@ -240,6 +243,7 @@ function frame(now) {
   if (state !== 'pause') stepFlight(flight, state === 'play' ? input : AUTOPILOT, dt);
   plane.position.set(flight.x, flight.y, flight.z);
   plane.rotation.set(flight.pitch, flight.heading, -flight.bank, 'YXZ');
+  plane.material.emissiveIntensity = 0.3 + 0.7 * world.daylight;
 
   if (state === 'play' && rings.update(plane.position, dt, now / 1000)) sound.chime();
   sound.wind((flight.speed - FLIGHT.minSpeed) / (FLIGHT.maxSpeed - FLIGHT.minSpeed), Math.abs(flight.bank) / FLIGHT.maxBank, state !== 'pause');
@@ -261,7 +265,7 @@ function frame(now) {
 }
 
 setInterval(() => report('status', {
-  state, fps, source: input.source, stalled: input.stalled, antialias,
+  state, fps, source: input.source, stalled: input.stalled, antialias, phase: +world.phase.toFixed(3),
   calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
   bank: +input.bank.toFixed(2), pitch: +input.pitch.toFixed(2), throttle: +input.throttle.toFixed(2),
 }), 5000);
