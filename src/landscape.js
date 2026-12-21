@@ -177,6 +177,28 @@ export function islandGeometry(seed, kit, settlement = null, { props = true } = 
   return mergeGeometries(parts);
 }
 
+// Cast out through each island variant once, not every time a new tile appears.
+// Islands sit one world unit below sea level (about 0.015 in local coordinates).
+export function shoreProfile(geometry) {
+  const radii = new Float32Array(256);
+  const p = geometry.attributes.position;
+  const ray = new THREE.Ray(new THREE.Vector3(0, 0.015, 0));
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), hit = new THREE.Vector3();
+  // Merged island parts are non-indexed. Only triangles crossing sea level matter.
+  for (let i = 0; i < p.count; i += 3) {
+    a.fromBufferAttribute(p, i);
+    b.fromBufferAttribute(p, i + 1);
+    c.fromBufferAttribute(p, i + 2);
+    if (Math.min(a.y, b.y, c.y) > ray.origin.y || Math.max(a.y, b.y, c.y) < ray.origin.y) continue;
+    for (let j = 0; j < radii.length; j++) {
+      const angle = j * 2 * Math.PI / radii.length;
+      ray.direction.set(Math.cos(angle), 0, Math.sin(angle));
+      if (ray.intersectTriangle(a, b, c, false, hit)) radii[j] = Math.max(radii[j], hit.distanceTo(ray.origin));
+    }
+  }
+  return { radii, min: Math.min(...radii), max: Math.max(...radii) };
+}
+
 // An irregular coastline: radius multiplier by angle.
 function coastline(rand) {
   const p = [rand() * 6, rand() * 6, rand() * 6];

@@ -6,6 +6,7 @@ import { SCENES, SCENE_ORDER } from './scenes.js';
 import { Birds } from './birds.js';
 import { Balloons } from './balloons.js';
 import { Boats } from './boats.js';
+import { Gulls } from './gulls.js';
 import { createPlaneMesh, paintPlane, createTrails } from './plane.js';
 import { Rings } from './rings.js';
 import { Input } from './input.js';
@@ -61,6 +62,7 @@ let balloons = SCENES[sceneId].balloons ? new Balloons(scene) : null;
 // Boats keep off land: in island scenes groundHeight is -Infinity over open water.
 const onLand = (x, z) => world.groundHeight(x, z) > 0;
 let boats = SCENES[sceneId].boats ? new Boats(scene, onLand) : null;
+let gulls = boats ? new Gulls(scene, boats, world.land) : null;
 const plane = createPlaneMesh(SCENES[sceneId].plane);
 scene.add(plane);
 let trails = createTrails(scene, SCENES[sceneId].trail);
@@ -104,6 +106,8 @@ function nextScene(button) {
   balloons = SCENES[sceneId].balloons ? new Balloons(scene) : null;
   boats?.dispose();
   boats = SCENES[sceneId].boats ? new Boats(scene, onLand) : null;
+  gulls?.dispose();
+  gulls = boats ? new Gulls(scene, boats, world.land) : null;
   sound.setStyle(SCENES[sceneId].sound);
   if (state !== 'title') rings.reset(flight);
   button.textContent = sceneLabel();
@@ -306,6 +310,7 @@ function frame(now) {
   birds.update(dt, plane.position);
   balloons?.update(dt, plane.position);
   boats?.update(dt, plane.position);
+  gulls?.update(dt);
   renderer.render(scene, camera);
   updateHud();
 
@@ -324,7 +329,14 @@ setInterval(() => report('status', {
   bank: +input.bank.toFixed(2), pitch: +input.pitch.toFixed(2), throttle: +input.throttle.toFixed(2),
 }), 5000);
 
-if (debug) window.__game = { flight, rings, input, camera, sound, get world() { return world; }, get birds() { return birds; }, state: () => ({ state }) };
+if (debug) window.__game = {
+  flight, rings, input, camera, sound,
+  get world() { return world; },
+  get birds() { return birds; },
+  get boats() { return boats; },
+  get gulls() { return gulls; },
+  state: () => ({ state }),
+};
 report('launch', { launch, ua: navigator.userAgent, antialias, scene: sceneId });
 placeCamera(0);
 showMenu('title');

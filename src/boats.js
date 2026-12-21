@@ -1,7 +1,9 @@
-// A dozen small fishing boats chugging around the islands: a red, blue or green hull with a wooden deck, a white
-// cabin, a mast and a small sail. They keep to the water and turn away from land ahead, bob and roll with the waves,
-// and are moved to open water around the player, inside the haze, once they fall too far away. Three hull colours,
-// one InstancedMesh each (~50 triangles a boat).
+// Small fishing boats chugging around the islands (a red, blue or green hull with a wooden deck, a white cabin, a
+// mast and a small sail) plus larger coastal sailboats with tall masts and vibrant triangular mainsails (red, gold
+// or teal, one InstancedMesh per variant). Every boat keeps to the water and turns away from land ahead, bobs and
+// rolls with the waves, and is moved to open water around the player, inside the haze, once it falls too far away.
+// Each item carries isSailboat, its stern offset and wake width so the gulls can pick their targets and the foam
+// is sized for the boat that made it.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { part, solid } from './geometry.js';
@@ -9,10 +11,18 @@ import { waterHeight } from './water.js';
 
 const PER_VARIANT = 4;
 const HULLS = [0xc4473a, 0x3f6fb0, 0x3f8f5f];
+const SAIL_PER = 3;
+// Larger coastal sailboats: hull colour and the vibrant colour of the triangular mainsail and pennant.
+const SAILS = [
+  { hull: 0x1f3a5f, sail: 0xe5383b },
+  { hull: 0x4a2c2a, sail: 0xffb703 },
+  { hull: 0x274c3d, sail: 0x00b4d8 },
+];
 const RECYCLE = 1400;
 const SPAWN_MIN = 700;
 const SPAWN_MAX = 1200;
-const SCALE = 1.4;
+const FISHING = { scale: new THREE.Vector3().setScalar(1.4), stern: 3.5, width: 0.8, spread: 1.15, stripe: 0.8 };
+const SAILING = { scale: new THREE.Vector3().setScalar(1.45), stern: 6, width: 1.15, spread: 1.5, stripe: 1.1 };
 const LOOK_AHEAD = 45;
 
 // Wake trail: WAKE_SAMPLES points per boat at fixed WAKE_DT spacing, spanning WAKE_SPAN seconds.
@@ -20,7 +30,6 @@ const LOOK_AHEAD = 45;
 const WAKE_SAMPLES = 16;
 const WAKE_SPAN = 6;
 const WAKE_DT = WAKE_SPAN / (WAKE_SAMPLES - 1);
-const STERN = 3.5;
 const WAKE_VERTS = WAKE_SAMPLES * 4;
 
 // One triangle, both faces, as two parts.
@@ -54,29 +63,63 @@ function boatGeometry(hull) {
   return mergeGeometries(parts);
 }
 
+// A larger coastal sailboat: deeper hull, wheelhouse, tall mast with a boom, a vibrant triangular mainsail aft of
+// the mast, a cream jib forward and a pennant at the masthead. Bow towards -Z, about 10.6 long and 3.8 wide.
+function sailboatGeometry(hull, sailColor) {
+  const id = new THREE.Matrix4();
+  const sL = [-1.7, 1.7, 4.4], sR = [1.7, 1.7, 4.4], mL = [-1.9, 1.6, -0.8], mR = [1.9, 1.6, -0.8], bow = [0, 2.0, -6.2];
+  const bsL = [-0.8, 0.2, 3.8], bsR = [0.8, 0.2, 3.8], bmL = [-0.85, 0, -0.6], bmR = [0.85, 0, -0.6], bBow = [0, 0.3, -5.2];
+  const parts = [
+    solid([
+      [sL, mL, bmL, bsL], [mL, bow, bBow, bmL],
+      [sR, mR, bmR, bsR], [mR, bow, bBow, bmR],
+      [sL, sR, bsR, bsL],
+      [bsL, bsR, bmR, bmL], [bmL, bmR, bBow],
+    ], [0, 0.8, 0], id, hull),
+    solid([[sL, sR, mR, mL], [mL, mR, bow]], [0, -0.2, 0], id, 0xb98a5a),
+  ];
+  const cabin = new THREE.BoxGeometry(1.7, 1.3, 2.2);
+  cabin.translate(0, 2.3, 2.6);
+  const roof = new THREE.BoxGeometry(2.0, 0.22, 2.5);
+  roof.translate(0, 3.05, 2.6);
+  const mast = new THREE.CylinderGeometry(0.09, 0.12, 9.2, 4, 1, true);
+  mast.translate(0, 6.2, -1.4);
+  const boom = new THREE.CylinderGeometry(0.06, 0.06, 5.6, 3, 1, true);
+  boom.rotateX(Math.PI / 2);
+  boom.translate(0, 3.4, 1.4);
+  parts.push(part(cabin, 0xf4efe6), part(roof, hull), part(mast, 0x7a5236), part(boom, 0x7a5236));
+  parts.push(...sail([0, 3.5, -1.3], [0, 10.5, -1.3], [0, 3.5, 4.2], sailColor));
+  parts.push(...sail([0, 2.2, -1.9], [0, 9.4, -1.9], [0, 1.9, -5.8], 0xfaf6ec));
+  parts.push(...sail([0, 10.9, -1.4], [0, 10.4, -1.4], [0, 10.6, -2.7], sailColor));
+  return mergeGeometries(parts);
+}
+
 export class Boats {
   // isLand(x, z): true where there is land (boats stay off it).
   constructor(scene, isLand) {
     this.scene = scene;
     this.isLand = isLand;
     this.material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-    this.meshes = HULLS.map((hull) => {
-      const m = new THREE.InstancedMesh(boatGeometry(hull), this.material, PER_VARIANT);
-      m.frustumCulled = false;
-      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      scene.add(m);
-      return m;
-    });
+    this.meshes = [];
     this.items = [];
-    for (const mesh of this.meshes) {
-      for (let i = 0; i < PER_VARIANT; i++) {
+    const batch = (geometry, count, type) => {
+      const mesh = new THREE.InstancedMesh(geometry, this.material, count);
+      mesh.frustumCulled = false;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(mesh);
+      this.meshes.push(mesh);
+      const isSailboat = type === SAILING;
+      for (let i = 0; i < count; i++) {
         this.items.push({
-          mesh, i, x: 0, z: 0, heading: 0, speed: 3 + Math.random() * 3,
+          mesh, i, type, isSailboat, x: 0, z: 0, heading: 0,
+          speed: isSailboat ? 2.2 + Math.random() * 2 : 3 + Math.random() * 3,
           turnDir: Math.random() < 0.5 ? 1 : -1, phase: Math.random() * 10,
           trail: new Float64Array(WAKE_SAMPLES * 4), trailCount: 0,
         });
       }
-    }
+    };
+    for (const hull of HULLS) batch(boatGeometry(hull), PER_VARIANT, FISHING);
+    for (const { hull, sail } of SAILS) batch(sailboatGeometry(hull, sail), SAIL_PER, SAILING);
     const boatCount = this.items.length;
     const wakePositions = new Float32Array(boatCount * WAKE_VERTS * 3);
     const wakeColors = new Float32Array(boatCount * WAKE_VERTS * 4);
@@ -107,7 +150,6 @@ export class Boats {
     this._pos = new THREE.Vector3();
     this._quat = new THREE.Quaternion();
     this._euler = new THREE.Euler();
-    this._scale = new THREE.Vector3(SCALE, SCALE, SCALE);
     this._matrix = new THREE.Matrix4();
   }
 
@@ -147,7 +189,7 @@ export class Boats {
       this._pos.set(b.x, waterHeight(b.x, b.z, t) + 0.18 * Math.sin(t * 1.3 + b.phase), b.z);
       this._euler.set(Math.sin(t * 0.9 + b.phase) * 0.04, b.heading, Math.sin(t * 1.1 + b.phase) * 0.06, 'YXZ');
       this._quat.setFromEuler(this._euler);
-      this._matrix.compose(this._pos, this._quat, this._scale);
+      this._matrix.compose(this._pos, this._quat, b.type.scale);
       b.mesh.setMatrixAt(b.i, this._matrix);
     }
     this.updateWakes(t);
@@ -161,8 +203,8 @@ export class Boats {
       // Slot zero follows the boat. Slot one is the latest frozen stern, so its
       // timestamp advances only when we sample, not on every animation frame.
       const h = b.trail;
-      h[0] = b.x + Math.sin(b.heading) * STERN;
-      h[1] = b.z + Math.cos(b.heading) * STERN;
+      h[0] = b.x + Math.sin(b.heading) * b.type.stern;
+      h[1] = b.z + Math.cos(b.heading) * b.type.stern;
       h[2] = b.heading;
       h[3] = t;
       if (!b.trailCount || t - h[7] >= WAKE_DT) {
@@ -172,10 +214,10 @@ export class Boats {
       for (let i = 0; i <= b.trailCount; i++) {
         const p = i * 4, age = t - h[p + 3];
         const dx = Math.cos(h[p + 2]), dz = -Math.sin(h[p + 2]);
-        const width = 0.8 + age * 1.15;
+        const width = b.type.width + age * b.type.spread;
         const alpha = 0.72 * Math.max(0, 1 - age / WAKE_SPAN) ** 1.5;
         for (let j = 0; j < 4; j++) {
-          const offset = (j < 2 ? -width : width) + (j % 2 ? 0.8 : -0.8);
+          const offset = (j < 2 ? -width : width) + (j % 2 ? b.type.stripe : -b.type.stripe);
           const x = h[p] + dx * offset, z = h[p + 1] + dz * offset;
           position.setXYZ(v, x, waterHeight(x, z, t) + 0.22, z);
           color.setW(v++, alpha);

@@ -7,7 +7,8 @@ import { createLook, sampleLook, sunDirection, settingPhase } from './daynight.j
 import { ShootingStars } from './meteors.js';
 import { heightField, sampleField } from './terrain.js';
 import { rng, hash2, cloudGeometry } from './geometry.js';
-import { islandGeometry, largeIslandGeometry } from './landscape.js';
+import { islandGeometry, largeIslandGeometry, shoreProfile } from './landscape.js';
+import { Coast } from './coast.js';
 import { Landmass } from './landmass.js';
 import { OCEAN_SIZE, OCEAN_CELLS, WATER_STEP, waveShader } from './water.js';
 
@@ -128,7 +129,7 @@ function starField() {
   return points;
 }
 
-function ocean(time) {
+function ocean(time, coast) {
   const geo = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, OCEAN_CELLS, OCEAN_CELLS);
   geo.rotateX(-Math.PI / 2);
   const material = new THREE.MeshLambertMaterial({ flatShading: true });
@@ -138,7 +139,9 @@ function ocean(time) {
       '#include <begin_vertex>',
       `#include <begin_vertex>\n${waveShader}`,
     );
+    coast?.shade(shader, true);
   };
+  if (coast) material.customProgramCacheKey = () => 'island-ocean';
   const mesh = new THREE.Mesh(geo, material);
   mesh.frustumCulled = false;
   return mesh;
@@ -223,9 +226,8 @@ export class World {
     this.stars = starField();
     this.far = mountainBand(2000, 90, 300, def.mountains.far, 7);
     this.near = mountainBand(1700, 50, 190, def.mountains.near, 11);
-    this.ocean = ocean(this.time);
     this.meteors = new ShootingStars(this.root);
-    this.root.add(this.hemi, this.sun, this.sun.target, this.sky, this.stars, this.far, this.near, this.ocean);
+    this.root.add(this.hemi, this.sun, this.sun.target, this.sky, this.stars, this.far, this.near);
 
     const solid = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     // Props with a sway weight (lollipops, little canes) lean in the wind, each instance in its own phase.
@@ -248,9 +250,12 @@ export class World {
         '#include <emissivemap_fragment>',
         '#include <emissivemap_fragment>\n  totalEmissiveRadiance += vec3(1.0, 0.78, 0.42) * vGlow * uNight * 1.6;',
       );
+      this.coast?.shade(shader, false);
     };
     if (def.ground) this.buildLand(solid);
     else this.buildIslands(solid);
+    this.ocean = ocean(this.time, this.coast);
+    this.root.add(this.ocean);
     this.cloudMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0xffffff });
     this.clouds = new TiledProps(this.root, {
       tileSize: 380, radius: 3, salt: 2, material: this.cloudMaterial,
@@ -320,6 +325,7 @@ export class World {
     ];
     const near = landVariants(true);
     this.spireVariants = new Set([5, 6]);
+    solid.customProgramCacheKey = () => 'island-shade';
     this.fields = near.map((geo, i) => (this.spireVariants.has(i) ? null : heightField(geo)));
     const [bigMin, bigMax] = layout.bigRadius;
     this.land = new TiledProps(this.root, {
@@ -358,6 +364,7 @@ export class World {
         return items;
       },
     });
+    this.coast = new Coast(this.land, near.map((geo, i) => this.spireVariants.has(i) ? null : shoreProfile(geo)));
   }
 
   // Height of the land (world y) at (x, z): the terrain (land scenes) and the islands or props placed around the
@@ -440,6 +447,7 @@ export class World {
     this.stars.material.opacity = look.stars;
     this.stars.visible = look.stars > 0.01;
     this.daylight = Math.max(0, Math.min(1, (sunDir.y + 0.1) / 0.35));
+    if (this.coast) this.coast.light.value = this.daylight;
     if (this.rainbow) {
       // Fade out before sunset, when the sun is just above the horizon.
       this.rainbow.material.opacity = 0.55 * THREE.MathUtils.smoothstep(sunDir.y, 0.08, 0.25);
@@ -470,12 +478,14 @@ export class World {
     this.sun.target.position.copy(focus);
     this.landmass?.update(focus.x, focus.z);
     this.land.update(focus.x, focus.z);
+    this.coast?.update();
     this.clouds.update(focus.x, focus.z);
   }
 
   // Removes this world from the scene and frees its GPU resources.
   dispose() {
     this.scene.remove(this.root);
+    this.coast?.dispose();
     const seen = new Set();
     this.root.traverse((o) => {
       for (const r of [o.geometry, ...[o.material].flat()]) {

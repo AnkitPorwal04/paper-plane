@@ -4,6 +4,26 @@ import * as THREE from 'three';
 import { Boats } from '../src/boats.js';
 import { waterHeight } from '../src/water.js';
 
+test('larger sailboats leave their wakes at the stern even when heading east', () => {
+  const boats = new Boats(new THREE.Scene(), () => false);
+  boats.placed = true;
+  for (const b of boats.items) Object.assign(b, { heading: -Math.PI / 2, phase: 0 });
+  boats.update(0, { x: 0, z: 0 });
+  const sails = boats.items.filter(b => b.isSailboat);
+  assert.ok(sails.length && sails.length < boats.items.length, 'both kinds of boat should be on the water');
+  const matrix = new THREE.Matrix4();
+  const { position, color } = boats.wakeGeometry.attributes;
+  const stride = position.count / boats.items.length;
+  for (const b of sails) {
+    b.mesh.getMatrixAt(b.i, matrix);
+    const stern = new THREE.Box3().setFromBufferAttribute(b.mesh.geometry.attributes.position).applyMatrix4(matrix).min.x;
+    const start = boats.items.indexOf(b) * stride;
+    assert.ok(color.getW(start) > 0);
+    assert.ok(Math.abs(position.getX(start) - stern) < 1.5, 'foam detached from the sailboat stern');
+  }
+  boats.dispose();
+});
+
 for (const fps of [30, 60]) {
   test(`fishing wakes follow the stern, fade on the waves and restart on recycling at ${fps} fps`, () => {
     const scene = new THREE.Scene();
