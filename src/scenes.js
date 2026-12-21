@@ -24,6 +24,7 @@ import { rng, pick, jitter, part, glowing } from './geometry.js';
 import { BIG_R, BIG_H, house } from './landscape.js';
 import { noise2, fbm, ridged, smoothstep } from './noise.js';
 import { roadX } from './roads.js';
+import { millTower, millRotor, softServe } from './sweets.js';
 
 const clamp01 = (k) => Math.max(0, Math.min(1, k));
 
@@ -364,6 +365,19 @@ function propVariant(size, build) {
 const PROP = 20; // world units per unit for small props and houses
 const LANDMARK = 40; // for castles and giant lollipops
 
+// The tower and sails share a draw call. Only the sails have a nonzero pivot height.
+function windmillGeometry() {
+  const tower = propVariant(LANDMARK, millTower);
+  const rotor = propVariant(LANDMARK, millRotor);
+  const pivot = 21 / LANDMARK;
+  rotor.translate(0, pivot, 8 / LANDMARK);
+  const geo = mergeGeometries([tower, rotor]);
+  const pivots = new Float32Array(geo.attributes.position.count);
+  pivots.fill(pivot, tower.attributes.position.count);
+  geo.setAttribute('pivot', new THREE.BufferAttribute(pivots, 1));
+  return geo;
+}
+
 // The prop variants: geometries plus, per kind, the variant indexes; spires are the giant candy canes.
 function candyProps() {
   const variants = [];
@@ -387,6 +401,8 @@ function candyProps() {
   for (const color of [0xff3b4a, 0x4fd65a, 0xff9a2e, 0xffd84a]) add('bear', propVariant(LANDMARK, (p) => gummyBear(p, color)));
   for (const [seed, color] of [[14, 0xffb3d9], [15, 0xa8d8ff], [16, 0xd9b8ff]]) add('cotton', propVariant(PROP, (p) => cottonCandyTree(p, asIs, rng(seed), color)));
   for (const [seed, scoop] of [[17, 0xff9cc4], [18, 0xa9ead0], [19, 0xfff3dc]]) add('icecream', propVariant(PROP, (p) => iceCreamTree(p, asIs, rng(seed), scoop)));
+  add('mill', windmillGeometry());
+  add('peak', propVariant(LANDMARK, softServe));
   return { variants, kinds, spires: kinds.spire };
 }
 
@@ -439,6 +455,7 @@ function candyPlace(rand, x0, z0, size, height) {
       const cx = roadX(x0, cz);
       const s = span(cx, cz, 30);
       if (s.lo < 4 || s.hi - s.lo > 12 || !free(cx, cz, 50)) continue;
+      const firstHouse = items.length;
       const houses = 4 + Math.floor(rand() * 4);
       for (let i = 0; i < houses; i++) {
         const z = cz + (rand() * 100 - 50);
@@ -447,6 +464,16 @@ function candyPlace(rand, x0, z0, size, height) {
         if (h.lo < 3 || h.hi - h.lo > 4 || !free(x, z, 9)) continue;
         put('house', x, h.lo - 0.5, z, uniform(PROP * (0.9 + rand() * 0.2)), 2);
         taken.push({ x, z, r: 9 });
+      }
+      // Set a mill back from the first house, on its side of the road.
+      if (items.length > firstHouse) {
+        const { x, z } = items[firstHouse].position;
+        const mx = x + Math.sign(x - roadX(x0, z)) * 36;
+        const base = span(mx, z, 10);
+        if (base.lo > 4 && base.hi - base.lo < 5 && free(mx, z, 20) && roadClear(mx, z, 20)) {
+          put('mill', mx, base.lo, z, uniform(LANDMARK), 2);
+          taken.push({ x: mx, z, r: 20 });
+        }
       }
       break;
     }
@@ -478,6 +505,19 @@ function candyPlace(rand, x0, z0, size, height) {
       break;
     }
   }
+  // Bury the base in an existing hill; keep the whole swirl clear of roads and other landmarks.
+  if (rand() < 0.22) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const [x, z] = inTile(65);
+      const h = height(x, z);
+      if (h < 36 || !roadClear(x, z, 51) || !free(x, z, 51)) continue;
+      const base = span(x, z, 51);
+      if (base.lo < 12 || base.hi - base.lo > 30) continue;
+      put('peak', x, base.lo + 12, z, uniform(LANDMARK), 3);
+      taken.push({ x, z, r: 51 });
+      break;
+    }
+  }
   const tree = (x, z) => {
     const h = height(x, z);
     const pickKind = rand();
@@ -504,7 +544,7 @@ const candyKinds = {
     if (!this.cache) {
       const k = {};
       let i = 0;
-      for (const [kind, n] of [['ball', 4], ['swirl', 3], ['gumdrop', 3], ['cane', 1], ['house', 3], ['castle', 1], ['giant', 2], ['spire', 2], ['bear', 4], ['cotton', 3], ['icecream', 3]]) {
+      for (const [kind, n] of [['ball', 4], ['swirl', 3], ['gumdrop', 3], ['cane', 1], ['house', 3], ['castle', 1], ['giant', 2], ['spire', 2], ['bear', 4], ['cotton', 3], ['icecream', 3], ['mill', 1], ['peak', 1]]) {
         k[kind] = Array.from({ length: n }, () => i++);
       }
       this.cache = k;
@@ -537,6 +577,7 @@ function donutGeometry() {
 
 const candy = {
   name: 'Candy Kingdom',
+  rainbow: true,
   looks: compileKeys([
     {
       e: -0.3, zenith: 0x160f38, horizon: 0x3a2560, below: 0x1a1236, sun: 0x000000,

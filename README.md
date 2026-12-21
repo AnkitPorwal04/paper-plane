@@ -9,9 +9,9 @@ Built with three.js, bundled into a single classic script by esbuild and package
 - Magic Remote motion controls: roll to bank and turn, tip up or down to climb or dive, wheel for speed, OK to re-centre, Back to pause. Up/Down can be inverted from the menu.
 - Two scenes, picked from the menu and remembered:
   - Islands: an endless archipelago with villages, forests and fields, rock spires and golden rings. Fishing boats leave fading wakes as they sail between islands.
-  - Candy Kingdom: follow striped licorice roads through gingerbread villages and over soda lakes. Look for giant gummy bears on high ground, candy castles on the flats and hot-air balloons above the hills. The forests mix swaying lollipops, cotton-candy trees, ice-cream cones, gumdrops and candy canes. Fly a pink plane with a rainbow trail through donut rings that burst into sprinkle confetti.
+  - Candy Kingdom: follow striped licorice roads past gingerbread villages with spinning pinwheel windmills and over soda lakes. Look for cherry-topped soft-serve peaks, giant gummy bears on high ground, candy castles on the flats and hot-air balloons below the daytime rainbow. The forests mix swaying lollipops, cotton-candy trees, ice-cream cones, gumdrops and candy canes. Fly a pink plane with a rainbow trail through donut rings that burst into sprinkle confetti.
 - Small flocks of birds (Islands) or butterflies (Candy Kingdom).
-- 10-minute day-night cycle with a moving sun, twilight colours, stars, a moon and the occasional shooting star.
+- Choose **Time** on the title or pause menu for a 10- or 30-minute day-night cycle, or stay at sunset, noon or night. Both scenes share the setting and remember it between launches. Watch the moving sun, twilight colours, stars, moon and the occasional shooting star.
 - Generative music (calm pads and bells on Islands, a music-box arpeggio in the Candy Kingdom), speed-following wind, and a chime or a bubbly pop for each ring (Web Audio, no files). Music and sounds can be switched off.
 - Terrain avoidance: the plane climbs over land ahead and slides around spires.
 - Mouse or arrow keys work in a desktop browser.

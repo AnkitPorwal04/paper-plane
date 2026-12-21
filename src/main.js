@@ -1,6 +1,7 @@
 // Paper Plane: free flight by tilting the Magic Remote. No score, no timer; rings are just there to fly through.
 import * as THREE from 'three';
 import { World } from './world.js';
+import { launchClock, nextTimeMode, applyTimeMode, timeLabel as modeTimeLabel } from './clock.js';
 import { SCENES, SCENE_ORDER } from './scenes.js';
 import { Birds } from './birds.js';
 import { Balloons } from './balloons.js';
@@ -46,12 +47,15 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-// ?day=<seconds> and ?phase=<0..1> (or launch params dayLength/phase) override the day-night clock for testing.
+// ?day=<seconds> and ?phase=<0..1> (or launch params dayLength/phase) override the day-night clock for testing:
+// a day override wins over the stored Time mode for this launch only, a phase one sets the starting phase.
 // ?scene=<id> (or launch param scene) picks the scene; otherwise the last one chosen in the menu.
-const dayLength = Number(launch.dayLength ?? query.get('day')) || undefined;
+const dayParam = Number(launch.dayLength ?? query.get('day')) || undefined;
 const phaseParam = launch.phase ?? query.get('phase');
+const clock = launchClock(localStorage.getItem('timeMode'), dayParam, phaseParam == null ? undefined : Number(phaseParam));
+let timeModeId = clock.modeId;
 let sceneId = [launch.scene, query.get('scene'), localStorage.getItem('scene')].find((id) => SCENES[id]) ?? SCENE_ORDER[0];
-let world = new World(scene, SCENES[sceneId], { dayLength, phase: phaseParam == null ? undefined : Number(phaseParam) });
+let world = new World(scene, SCENES[sceneId], { dayLength: clock.dayLength, phase: clock.phase });
 let birds = new Birds(scene, SCENES[sceneId].creatures);
 let balloons = SCENES[sceneId].balloons ? new Balloons(scene) : null;
 // Boats keep off land: in island scenes groundHeight is -Infinity over open water.
@@ -105,6 +109,16 @@ function nextScene(button) {
   button.textContent = sceneLabel();
   report('scene', { scene: sceneId });
 }
+// Cycles the day-night mode on the live world; fixed modes jump straight to their hour.
+const timeLabel = () => modeTimeLabel(timeModeId, world.dayLength);
+function nextTime(button) {
+  const mode = nextTimeMode(timeModeId);
+  timeModeId = mode.id;
+  localStorage.setItem('timeMode', timeModeId);
+  applyTimeMode(world, mode);
+  button.textContent = timeLabel();
+  report('time', { time: timeModeId });
+}
 const musicLabel = () => `Music: ${sound.musicOn ? 'On' : 'Off'}`;
 const soundsLabel = () => `Sounds: ${sound.soundsOn ? 'On' : 'Off'}`;
 function toggleMusic(button) {
@@ -124,12 +138,12 @@ const MENUS = {
   title: () => ({
     title: 'Paper Plane',
     subtitle: 'Fly anywhere. The rings are there if you feel like it.',
-    buttons: [['Fly', start], [sceneLabel(), nextScene], [pitchLabel(), togglePitch], [musicLabel(), toggleMusic], [soundsLabel(), toggleSounds]],
+    buttons: [['Fly', start], [sceneLabel(), nextScene], [timeLabel(), nextTime], [pitchLabel(), togglePitch], [musicLabel(), toggleMusic], [soundsLabel(), toggleSounds]],
   }),
   pause: () => ({
     title: 'Paused',
     subtitle: '',
-    buttons: [['Resume', resume], [sceneLabel(), nextScene], [pitchLabel(), togglePitch], [musicLabel(), toggleMusic], [soundsLabel(), toggleSounds], ['Quit', exitApp]],
+    buttons: [['Resume', resume], [sceneLabel(), nextScene], [timeLabel(), nextTime], [pitchLabel(), togglePitch], [musicLabel(), toggleMusic], [soundsLabel(), toggleSounds], ['Quit', exitApp]],
   }),
 };
 
@@ -264,20 +278,7 @@ function updateHud() {
   arrow.style.transform = `translate(-50%, -50%) rotate(${-angle}rad)`;
 }
 
-// Ground under the plane and along its path for the next ~1.8 s: stay 4 units above it, and climb early to pass
-// the highest land ahead with 10 units to spare.
 const terrain = { floor: -Infinity, clear: -Infinity };
-function terrainAhead() {
-  const here = world.groundHeight(flight.x, flight.z);
-  let ahead = here;
-  for (const t of [0.3, 0.7, 1.2, 1.8]) {
-    const d = flight.speed * t;
-    ahead = Math.max(ahead, world.groundHeight(flight.x - Math.sin(flight.heading) * d, flight.z - Math.cos(flight.heading) * d));
-  }
-  terrain.floor = here + 4;
-  terrain.clear = ahead + 10;
-  return terrain;
-}
 
 let last = performance.now();
 let frames = 0;
@@ -289,7 +290,7 @@ function frame(now) {
   last = now;
   input.update(now);
   if (state !== 'pause') {
-    stepFlight(flight, state === 'play' ? input : AUTOPILOT, dt, terrainAhead());
+    stepFlight(flight, state === 'play' ? input : AUTOPILOT, dt, world.terrainAhead(flight, terrain));
     world.pushOutOfSpires(flight);
   }
   plane.position.set(flight.x, flight.y, flight.z);

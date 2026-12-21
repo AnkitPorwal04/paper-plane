@@ -56,6 +56,25 @@ function skyDome(sunDir) {
   return mesh;
 }
 
+// A narrow translucent arc behind the mountains, not another full-screen sky pass.
+function rainbowArc() {
+  const palette = [0x9664ed, 0x9664ed, 0x658aff, 0x43dee7, 0x66ed96, 0xffeb69, 0xff9a57, 0xff5478, 0xff5478];
+  const segments = 48;
+  const geo = new THREE.RingGeometry(685, 773, segments, palette.length - 1, 0, Math.PI);
+  const colors = new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 4), 4);
+  for (let j = 0; j < palette.length; j++) {
+    const { r, g, b } = new THREE.Color(palette[j]);
+    const alpha = j === 0 || j === palette.length - 1 ? 0 : 1;
+    for (let i = 0; i <= segments; i++) colors.setXYZW(j * (segments + 1) + i, r, g, b, alpha);
+  }
+  geo.setAttribute('color', colors);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, depthWrite: false, fog: false,
+  }));
+  mesh.renderOrder = -1;
+  return mesh;
+}
+
 // A band of jagged peaks around the horizon, lit like haze. Two bands give a little parallax.
 function mountainBand(radius, minH, maxH, [top, bottom], seed) {
   const rand = rng(seed);
@@ -198,6 +217,10 @@ export class World {
     this.hemi = new THREE.HemisphereLight();
     this.sun = new THREE.DirectionalLight();
     this.sky = skyDome(this.sunDir);
+    if (def.rainbow) {
+      this.rainbow = rainbowArc();
+      this.root.add(this.rainbow);
+    }
     this.stars = starField();
     this.far = mountainBand(2000, 90, 300, def.mountains.far, 7);
     this.near = mountainBand(1700, 50, 190, def.mountains.near, 11);
@@ -257,14 +280,32 @@ export class World {
     const { ground } = this.def;
     this.landmass = new Landmass(this.root, ground);
     this.roads = new Roads(this.root, ground.height);
-    const { variants, spires } = ground.props();
+    const { variants, spires, kinds } = ground.props();
     this.spireVariants = new Set(spires);
-    this.fields = variants.map((geo, i) => (this.spireVariants.has(i) ? null : heightField(geo)));
+    const [mill] = kinds.mill;
+    // Cover the full swept area even when the blades are between their initial positions.
+    const sweep = new THREE.BoxGeometry(0.95, 1, 0.6).translate(0, 0.5, 0);
+    this.fields = variants.map((geo, i) => (this.spireVariants.has(i) ? null : heightField(i === mill ? sweep : geo)));
     const height = (x, z) => ground.height(x, z);
     this.land = new TiledProps(this.root, {
       tileSize: 420, radius: 3, salt: 1, material: solid, variants, capacity: 600,
       place: (rand, x0, z0, size) => ground.place(rand, x0, z0, size, height),
     });
+    const pinwheel = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    pinwheel.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.time;
+      shader.vertexShader = `attribute float pivot;\nuniform float uTime;\n${shader.vertexShader}`.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        if (pivot > 0.0) {
+          float angle = uTime * 0.85 + instanceMatrix[3].x * 0.03;
+          float c = cos(angle), s = sin(angle);
+          vec2 hub = vec2(0.0, pivot);
+          transformed.xy = hub + mat2(c, s, -s, c) * (transformed.xy - hub);
+        }`,
+      );
+    };
+    this.land.meshes[mill].material = pinwheel;
   }
 
   // Island scene: small and big islands and spires on tiles over open water.
@@ -341,6 +382,20 @@ export class World {
     return best;
   }
 
+  // Sample the next 1.8 seconds of flight so the plane starts climbing before a hill.
+  terrainAhead(flight, out) {
+    const here = this.groundHeight(flight.x, flight.z);
+    const vx = -Math.sin(flight.heading) * flight.speed;
+    const vz = -Math.cos(flight.heading) * flight.speed;
+    let ahead = here;
+    for (const t of [0.3, 0.7, 1.2, 1.8]) {
+      ahead = Math.max(ahead, this.groundHeight(flight.x + vx * t, flight.z + vz * t));
+    }
+    out.floor = here + 4;
+    out.clear = ahead + 10;
+    return out;
+  }
+
   // Moves point p ({ x, y, z }) sideways out of any spire it is inside of, by the scene's spire profile.
   pushOutOfSpires(p, margin = 5) {
     const { radiusAt } = this.def.spire;
@@ -387,6 +442,11 @@ export class World {
     this.stars.material.opacity = look.stars;
     this.stars.visible = look.stars > 0.01;
     this.daylight = Math.max(0, Math.min(1, (sunDir.y + 0.1) / 0.35));
+    if (this.rainbow) {
+      // Fade out before sunset, when the sun is just above the horizon.
+      this.rainbow.material.opacity = 0.55 * THREE.MathUtils.smoothstep(sunDir.y, 0.08, 0.25);
+      this.rainbow.visible = this.rainbow.material.opacity > 0;
+    }
     this.night.value = 1 - this.daylight;
   }
 
@@ -402,6 +462,7 @@ export class World {
     this.meteors.update(dt, camera, this.look.stars);
     const { x, z } = camera.position;
     this.sky.position.copy(camera.position);
+    if (this.rainbow) this.rainbow.position.set(x, camera.position.y - 185, z - 2030);
     this.stars.position.copy(camera.position);
     this.far.position.set(x, 0, z);
     this.near.position.set(x, 0, z);

@@ -96,8 +96,8 @@ test('landmarks and props stay clear of the road', () => {
   const { kinds } = ground.props();
   const nameOf = new Map();
   for (const [kind, vs] of Object.entries(kinds)) for (const v of vs) nameOf.set(v, kind);
-  const footprint = { castle: 48, giant: 20, spire: 15, bear: 22 };
-  const found = { castle: 0, giant: 0, spire: 0, bear: 0, tree: 0 };
+  const footprint = { castle: 48, giant: 20, spire: 15, bear: 22, mill: 20, peak: 51 };
+  const found = { castle: 0, giant: 0, spire: 0, bear: 0, mill: 0, peak: 0, tree: 0 };
   for (let tx = -15; tx <= 15; tx++) {
     for (let tz = -15; tz <= 15; tz++) {
       const x0 = tx * 420;
@@ -116,6 +116,27 @@ test('landmarks and props stay clear of the road', () => {
   }
   for (const [kind, n] of Object.entries(found)) {
     assert.ok(n > 0, `no ${kind}s found in ${31 * 31} tiles, the test would be vacuous for ${kind}`);
+  }
+});
+
+test('pinwheels stand by village houses and soft-serve peaks rise from dry hills', () => {
+  const { kinds } = ground.props();
+  for (let tx = -8; tx <= 8; tx++) {
+    for (let tz = -8; tz <= 8; tz++) {
+      const items = ground.place(rng(hash2(tx, tz, 1)), tx * 420, tz * 420, 420, ground.height);
+      for (const { variant, position: { x, z } } of items) {
+        if (kinds.mill.includes(variant)) {
+          assert.ok(items.some(it => kinds.house.includes(it.variant) && Math.hypot(x - it.position.x, z - it.position.z) < 120));
+        }
+        if (kinds.peak.includes(variant)) {
+          assert.ok(ground.height(x, z) > 30);
+          for (let i = 0; i < 16; i++) {
+            const a = i * Math.PI / 8;
+            assert.ok(ground.height(x + Math.cos(a) * 50, z + Math.sin(a) * 50) > 0);
+          }
+        }
+      }
+    }
   }
 });
 
