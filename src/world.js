@@ -9,7 +9,6 @@ import { heightField, sampleField } from './terrain.js';
 import { rng, hash2, cloudGeometry } from './geometry.js';
 import { islandGeometry, largeIslandGeometry } from './landscape.js';
 import { Landmass } from './landmass.js';
-import { Roads } from './roads.js';
 import { OCEAN_SIZE, OCEAN_CELLS, WATER_STEP, waveShader } from './water.js';
 
 function skyDome(sunDir) {
@@ -279,7 +278,6 @@ export class World {
   buildLand(solid) {
     const { ground } = this.def;
     this.landmass = new Landmass(this.root, ground);
-    this.roads = new Roads(this.root, ground.height);
     const { variants, spires, kinds } = ground.props();
     this.spireVariants = new Set(spires);
     const [mill] = kinds.mill;
@@ -365,7 +363,7 @@ export class World {
   // Height of the land (world y) at (x, z): the terrain (land scenes) and the islands or props placed around the
   // player; -Infinity over open water in island scenes.
   groundHeight(x, z) {
-    let best = this.landmass ? this.roads.surfaceHeight(x, z, this.landmass.height(x, z)) : -Infinity;
+    let best = this.landmass ? this.landmass.height(x, z) : -Infinity;
     for (const it of this.land.items) {
       const field = this.fields[it.variant];
       if (!field) continue;
@@ -471,7 +469,6 @@ export class World {
     this.sun.position.copy(focus).addScaledVector(this.sunDir.y > -0.03 ? this.sunDir : this.moonDir, 200);
     this.sun.target.position.copy(focus);
     this.landmass?.update(focus.x, focus.z);
-    this.roads?.update(focus.x, focus.z);
     this.land.update(focus.x, focus.z);
     this.clouds.update(focus.x, focus.z);
   }

@@ -23,7 +23,6 @@ import { compileKeys } from './daynight.js';
 import { rng, pick, jitter, part, glowing } from './geometry.js';
 import { BIG_R, BIG_H, house } from './landscape.js';
 import { noise2, fbm, ridged, smoothstep } from './noise.js';
-import { roadX } from './roads.js';
 import { millTower, millRotor, softServe } from './sweets.js';
 
 const clamp01 = (k) => Math.max(0, Math.min(1, k));
@@ -408,18 +407,13 @@ function candyProps() {
 
 const yTurn = (rand) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * Math.PI * 2);
 
-// Lays out one tile: maybe a castle on flat ground, a gingerbread village strung along the licorice road, maybe a
-// giant lollipop, a candy-cane spire or a giant gummy bear on high ground, and lollipop forests. Nothing stands in a
-// lake or on the road. `ring`: small props show within 1 tile of the player, houses
-// within 2, landmarks always.
+// Place villages, landmarks and forests on dry ground. `ring`: small props show
+// within 1 tile of the player, villages within 2, landmarks always.
 function candyPlace(rand, x0, z0, size, height) {
   const { kinds } = candyKinds;
   const items = [];
   const taken = [];
   const free = (x, z, r) => !taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + r);
-  // The steepest bend has |dx/dz| <= 0.676, so a circular footprint needs at
-  // most hypot(1, 0.676) * r of horizontal clearance plus the road and verge.
-  const roadClear = (x, z, r) => Math.abs(x - roadX(x0, z)) > 9 + 1.21 * r;
   const inTile = (margin) => [x0 + margin + rand() * (size - 2 * margin), z0 + margin + rand() * (size - 2 * margin)];
   // Lowest and highest ground on a circle of radius r (and its centre).
   const span = (x, z, r) => {
@@ -440,39 +434,38 @@ function candyPlace(rand, x0, z0, size, height) {
     for (let attempt = 0; attempt < 8; attempt++) {
       const [x, z] = inTile(60);
       const s = span(x, z, 40);
-      if (s.lo < 4 || s.hi - s.lo > 7 || !roadClear(x, z, 48)) continue;
+      if (s.lo < 4 || s.hi - s.lo > 7) continue;
       put('castle', x, s.lo - 1, z, uniform(LANDMARK), 3);
       taken.push({ x, z, r: 48 });
       break;
     }
   }
-  // A gingerbread village along the road: the centre sits on the road at a z within the margins, houses line both
-  // sides 20–34 units from the road centre line, staggered along ±50 of z. The centre itself is not blocked by the
-  // road-clearance rule (it is on the road); only the houses need dry, flat ground beside it.
   if (rand() < 0.4) {
     for (let attempt = 0; attempt < 8; attempt++) {
-      const cz = z0 + 70 + rand() * (size - 140);
-      const cx = roadX(x0, cz);
+      const [cx, cz] = inTile(70);
       const s = span(cx, cz, 30);
       if (s.lo < 4 || s.hi - s.lo > 12 || !free(cx, cz, 50)) continue;
       const firstHouse = items.length;
       const houses = 4 + Math.floor(rand() * 4);
       for (let i = 0; i < houses; i++) {
-        const z = cz + (rand() * 100 - 50);
-        const x = roadX(x0, z) + (rand() < 0.5 ? -1 : 1) * (20 + rand() * 14);
+        const a = rand() * Math.PI * 2, d = 12 + rand() * 40;
+        const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
         const h = span(x, z, 6);
         if (h.lo < 3 || h.hi - h.lo > 4 || !free(x, z, 9)) continue;
         put('house', x, h.lo - 0.5, z, uniform(PROP * (0.9 + rand() * 0.2)), 2);
         taken.push({ x, z, r: 9 });
       }
-      // Set a mill back from the first house, on its side of the road.
+      // Find a dry spot for a windmill on the village outskirts.
       if (items.length > firstHouse) {
-        const { x, z } = items[firstHouse].position;
-        const mx = x + Math.sign(x - roadX(x0, z)) * 36;
-        const base = span(mx, z, 10);
-        if (base.lo > 4 && base.hi - base.lo < 5 && free(mx, z, 20) && roadClear(mx, z, 20)) {
-          put('mill', mx, base.lo, z, uniform(LANDMARK), 2);
-          taken.push({ x: mx, z, r: 20 });
+        for (let i = 0; i < 4; i++) {
+          const a = i * Math.PI / 2;
+          const x = cx + Math.cos(a) * 48, z = cz + Math.sin(a) * 48;
+          if (!free(x, z, 20)) continue;
+          const base = span(x, z, 10);
+          if (base.lo <= 4 || base.hi - base.lo >= 5) continue;
+          put('mill', x, base.lo, z, uniform(LANDMARK), 2);
+          taken.push({ x, z, r: 20 });
+          break;
         }
       }
       break;
@@ -481,7 +474,7 @@ function candyPlace(rand, x0, z0, size, height) {
   if (rand() < 0.35) {
     const [x, z] = inTile(30);
     const h = height(x, z);
-    if (h > 4 && free(x, z, 20) && roadClear(x, z, 20)) {
+    if (h > 4 && free(x, z, 20)) {
       put('giant', x, h - 1, z, uniform(LANDMARK * (0.9 + rand() * 0.2)), 3);
       taken.push({ x, z, r: 20 });
     }
@@ -489,7 +482,7 @@ function candyPlace(rand, x0, z0, size, height) {
   if (rand() < 0.25) {
     const [x, z] = inTile(30);
     const h = height(x, z);
-    if (h > 2 && free(x, z, 15) && roadClear(x, z, 15)) {
+    if (h > 2 && free(x, z, 15)) {
       put('spire', x, h - 2, z, candy.spire.scale(rand), 3);
       taken.push({ x, z, r: 15 });
     }
@@ -499,18 +492,18 @@ function candyPlace(rand, x0, z0, size, height) {
     for (let attempt = 0; attempt < 10; attempt++) {
       const [x, z] = inTile(40);
       const s = span(x, z, 16);
-      if (s.lo < 40 || s.hi - s.lo > 10 || !free(x, z, 22) || !roadClear(x, z, 22)) continue;
+      if (s.lo < 40 || s.hi - s.lo > 10 || !free(x, z, 22)) continue;
       put('bear', x, s.lo - 2, z, uniform(LANDMARK * (0.9 + rand() * 0.25)), 3);
       taken.push({ x, z, r: 22 });
       break;
     }
   }
-  // Bury the base in an existing hill; keep the whole swirl clear of roads and other landmarks.
+  // Bury the base in an existing hill, clear of other landmarks.
   if (rand() < 0.22) {
     for (let attempt = 0; attempt < 10; attempt++) {
       const [x, z] = inTile(65);
       const h = height(x, z);
-      if (h < 36 || !roadClear(x, z, 51) || !free(x, z, 51)) continue;
+      if (h < 36 || !free(x, z, 51)) continue;
       const base = span(x, z, 51);
       if (base.lo < 12 || base.hi - base.lo > 30) continue;
       put('peak', x, base.lo + 12, z, uniform(LANDMARK), 3);
@@ -521,7 +514,7 @@ function candyPlace(rand, x0, z0, size, height) {
   const tree = (x, z) => {
     const h = height(x, z);
     const pickKind = rand();
-    if (h < 3 || !free(x, z, 4) || !roadClear(x, z, 4)) return;
+    if (h < 3 || !free(x, z, 4)) return;
     const kind = pickKind < 0.3 ? 'ball' : pickKind < 0.42 ? 'swirl' : pickKind < 0.57 ? 'cotton' : pickKind < 0.7 ? 'icecream' : pickKind < 0.96 ? 'gumdrop' : 'cane';
     put(kind, x, h - 0.8, z, uniform(PROP * (0.85 + rand() * 0.35)), 1);
   };
