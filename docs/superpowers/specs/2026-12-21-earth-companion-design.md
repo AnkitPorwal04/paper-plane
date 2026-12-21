@@ -12,8 +12,9 @@ camera-pinned backdrop art 2000 units away that can never sit beside the Moon.
 
 ## Goals
 
-- Earth local at (96, 335, -1043), radius 150 (bigger than the Moon's 90, like the real pair),
-  ~530 units off the Moon with ~290 units of clear space between the surfaces. The side is
+- Earth local at (86, 315, -930), radius 185 against the Moon's 78 (rescaled 2026-12-21 after
+  Rogger flagged the first pair as unreasonable: at the first sizes Earth projected smaller
+  than the Moon at spawn, inverting the hierarchy). ~590 units off the Moon centre. The side is
   forced: the intro frame and the no-overlap rule leave only Earth's right of the Moon
   (pinned by `tests/deep-space-art.test.js`), a first cut at the Moon's left clipped at the
   frame edge in the headless check.

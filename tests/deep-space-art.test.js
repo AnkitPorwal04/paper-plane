@@ -47,7 +47,7 @@ test('bodies anchor the moon and Earth and keep those plus belt rocks collidable
   const moon = space.bodies.find((b) => b.radius > 50 && b.radius < 120);
   assert.ok(moon, 'one big body (the moon) must exist');
   assert.ok(Math.abs(moon.x + 185) < 1 && Math.abs(moon.y - 115) < 1 && Math.abs(moon.z + 640) < 1);
-  assert.ok(moon.radius >= 88 && moon.radius <= 95, `moon radius ${moon.radius} ~ 90`);
+  assert.ok(moon.radius >= 74 && moon.radius <= 82, `moon radius ${moon.radius} ~ 78`);
   // Earth is the Moon's local companion: collidable like the rest, staged beside it.
   const earth = space.bodies.find((b) => b.radius >= 120);
   assert.ok(earth, 'the Earth companion must exist');

@@ -37,12 +37,12 @@ export const SPACE_ROUTE = [
   [-342, 99, -610], [-275, 81, -330], [-130, 70, -150],
 ];
 
-const MOON = { x: -185, y: 115, z: -640, radius: 90 };
+const MOON = { x: -185, y: 115, z: -640, radius: 78 };
 // Earth as the Moon's local companion: the pair is the centre of the neighbourhood, so
 // the family reads from spawn and from the route's moon loop. Clear of every route leg
 // (tests/deep-space.test.js pins the clearance) and of the belt; collidable, so the plane
 // is nudged off it gently like every other body.
-export const EARTH = { x: 96, y: 335, z: -1043, radius: 150 };
+export const EARTH = { x: 86, y: 315, z: -930, radius: 185 };
 const SAT = { x: 170, y: 188, z: -505 };
 const SKY_RADIUS = 2420;
 const STAR_RADIUS = 2300;
