@@ -35,6 +35,10 @@ function main() {
     return;
   }
 
+  if (!fs.existsSync('out')) {
+    fail('no .ipk found in out/; run npm run package first');
+    return;
+  }
   const ipks = fs
     .readdirSync('out')
     .filter((name) => name.endsWith('.ipk'))

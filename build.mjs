@@ -50,9 +50,9 @@ function icon(x, y) {
 }
 
 const collector = process.env.COLLECTOR ?? (lanAddress() ? `http://${lanAddress()}:8787` : '');
+const stamped = appVersion(process.env.APP_VERSION);
 fs.rmSync('dist', { recursive: true, force: true });
 fs.cpSync('static', 'dist', { recursive: true });
-const stamped = appVersion(process.env.APP_VERSION);
 const appinfo = JSON.parse(fs.readFileSync('dist/appinfo.json', 'utf8'));
 if (stamped !== null) {
   appinfo.version = stamped;
