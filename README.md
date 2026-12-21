@@ -16,10 +16,15 @@ Built with three.js, bundled into a single classic script by esbuild and package
 - Terrain avoidance: the plane climbs over land ahead and slides around giant candy canes in Candy Kingdom.
 - Mouse or arrow keys work in a desktop browser.
 
+## Install
+
+Download `com.rogger.paperplane_<version>_all.ipk` from [GitHub Releases](https://github.com/RoggerFabri/paper-plane/releases/latest) and install it on a TV in Developer Mode: either with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop), or with `ares-install --device <tv> <ipk>` after enabling [Developer Mode](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app). The release also carries a Homebrew Channel manifest, `com.rogger.paperplane.manifest.json`, so the channel can offer the app as an update.
+
 ## Develop
 
 ```sh
 npm install
+npm run lint        # ESLint over src, scripts and tests
 npm test            # node --test tests/
 npm run serve       # build and serve dist/ on http://localhost:5173 (add ?debug for fps and draw calls)
 ```
@@ -40,6 +45,14 @@ npm run deploy      # package with ares-package, install over root SSH, relaunch
 
 Dev builds report fps, draw calls and input state every 5 s to a collector on this machine's LAN address. Run `npm run collector` to receive them in `results/`; set `COLLECTOR=` (empty) when building to turn telemetry off.
 
+## Release
+
+```sh
+git tag vX.Y.Z && git push origin vX.Y.Z
+```
+
+CI lints, tests and builds with telemetry off, then publishes the `.ipk` and the manifest to the release. Its `manifestUrl` is `https://github.com/RoggerFabri/paper-plane/releases/latest/download/com.rogger.paperplane.manifest.json`, so a channel install always points at the newest version.
+
 ## Things learned on the G3
 
 - The Magic Remote's motion sensor (`luna://com.webos.service.mrcu`, `sensor2/getSensorEventData`) only works in a packaged app with `requiredACG: ["mrcu.query", "mrcu.operation"]`.
@@ -48,3 +61,7 @@ Dev builds report fps, draw calls and input state every 5 s to a collector on th
 - In pointer mode the OK button arrives as a mouse click, otherwise as Enter (keyCode 13).
 - Tilt comes from the gravity vector: pitch up is `asin(g.y / |g|)`, roll right is `atan2(-g.x, g.z)`.
 - Budget: about 1,000 draw calls or 80k triangles hold 60 fps; the GPU is fill-rate bound, so full-screen shader work costs most.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Except `static/vendor/webOSTV.js`, which is LG Electronics' webOSTV.js library and is distributed under LG's terms.
