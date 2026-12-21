@@ -35,7 +35,7 @@ const CLOUD_GLSL = `
     return smoothstep(0.8, 2.8, n) * 0.32;
   }`;
 
-// Only shade coral and foam in the narrow coastal band, not across the whole sea.
+// Only shade shallows and foam in the narrow coastal band.
 const SURF_GLSL = `
   float glint = texture2D(uRipples, vRipples.xy).r;
   float crest = vRipples.z;
@@ -48,15 +48,6 @@ const SURF_GLSL = `
     float fade = smoothstep(0.0, 0.03, min(edge.x, edge.y));
     float shallow = 1.0 - smoothstep(2.0, 36.0, d);
     vec3 water = mix(diffuseColor.rgb, vec3(0.055, 0.78, 0.61), shallow * 0.82);
-    // Small groups of submerged coral, broken up by the shape of the shelf.
-    vec2 p = vCoast * 0.054;
-    p += 0.24 * sin(p.yx * 1.7);
-    vec2 cell = floor(p);
-    float hue = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
-    float coralMask = 1.0 - smoothstep(0.16, 0.49, length(fract(p) - 0.5));
-    float reef = smoothstep(5.0, 11.0, d) * (1.0 - smoothstep(19.0, 32.0, d));
-    vec3 coral = hue < 0.56 ? vec3(0.95, 0.22, 0.29) : hue < 0.78 ? vec3(0.99, 0.56, 0.14) : vec3(0.52, 0.24, 0.78);
-    water = mix(water, coral, reef * coralMask * step(0.32, hue) * 0.62);
     float surge = sin(uTime * 1.25 + (vCoast.x - vCoast.y) * 0.044);
     float chop = sin(vCoast.x * 0.32 + uTime) + sin(vCoast.y * 0.29 - uTime);
     float foam = 1.0 - smoothstep(0.5, 3.2, abs(d - 2.3 - surge * 1.8 + chop * 0.7));
