@@ -18,7 +18,7 @@ Built with three.js, bundled into a single classic script by esbuild and package
 
 ## Install
 
-Download `com.rogger.paperplane_<version>_all.ipk` from [GitHub Releases](https://github.com/RoggerFabri/paper-plane/releases/latest) and install it on a TV in Developer Mode: either with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop), or with `ares-install --device <tv> <ipk>` after enabling [Developer Mode](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app). The release also carries a Homebrew Channel manifest, `com.rogger.paperplane.manifest.json`, so the channel can offer the app as an update.
+Download `com.rogger.paperplane_<version>_all.ipk` from [GitHub Releases](https://github.com/RoggerFabri/paper-plane/releases/latest) and install it on a TV in Developer Mode: either with [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop), or with `ares-install --device <tv> <ipk>` after enabling [Developer Mode](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app). Each release also carries `com.rogger.paperplane.manifest.json`, the manifest the webOS Homebrew Channel uses to list the app.
 
 ## Develop
 
@@ -51,7 +51,7 @@ Dev builds report fps, draw calls and input state every 5 s to a collector on th
 git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
-CI lints, tests and builds with telemetry off, then publishes the `.ipk` and the manifest to the release. Its `manifestUrl` is `https://github.com/RoggerFabri/paper-plane/releases/latest/download/com.rogger.paperplane.manifest.json`, so a channel install always points at the newest version.
+CI lints, tests and builds with telemetry off, then publishes the `.ipk` and the manifest to the release. Use `https://github.com/RoggerFabri/paper-plane/releases/latest/download/com.rogger.paperplane.manifest.json` as the `manifestUrl` when listing the app in [webosbrew's apps-repo](https://github.com/webosbrew/apps-repo); it always resolves to the newest release.
 
 ## Things learned on the G3
 
