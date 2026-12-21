@@ -5,6 +5,7 @@ import * as esbuild from 'esbuild';
 import fs from 'node:fs';
 import os from 'node:os';
 import zlib from 'node:zlib';
+import { appVersion } from './scripts/app-version.mjs';
 
 function lanAddress() {
   for (const addrs of Object.values(os.networkInterfaces())) {
@@ -51,6 +52,12 @@ function icon(x, y) {
 const collector = process.env.COLLECTOR ?? (lanAddress() ? `http://${lanAddress()}:8787` : '');
 fs.rmSync('dist', { recursive: true, force: true });
 fs.cpSync('static', 'dist', { recursive: true });
+const stamped = appVersion(process.env.APP_VERSION);
+const appinfo = JSON.parse(fs.readFileSync('dist/appinfo.json', 'utf8'));
+if (stamped !== null) {
+  appinfo.version = stamped;
+  fs.writeFileSync('dist/appinfo.json', `${JSON.stringify(appinfo, null, 2)}\n`);
+}
 fs.writeFileSync('dist/icon.png', png(80, 80, icon));
 fs.writeFileSync('dist/cursor_blank.png', png(32, 32, () => [0, 0, 0, 0]));
 await esbuild.build({
@@ -62,4 +69,4 @@ await esbuild.build({
   outfile: 'dist/app.js',
   define: { __COLLECTOR__: JSON.stringify(collector) },
 });
-console.log(`built dist/ (telemetry ${collector || 'off'})`);
+console.log(`built dist/ v${appinfo.version} (telemetry ${collector || 'off'})`);
