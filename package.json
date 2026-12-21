@@ -3,9 +3,11 @@
   "private": true,
   "type": "module",
   "description": "Low-poly paper plane glider for LG webOS TVs, steered by tilting the Magic Remote",
+  "license": "MIT",
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test tests/",
+    "lint": "eslint .",
     "serve": "npm run build && python3 -m http.server 5173 -d dist",
     "collector": "node scripts/collector.mjs",
     "package": "npm run build && rm -rf out && ares-package dist -o out",
@@ -17,6 +19,9 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "@eslint/js": "^9.39.5",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "globals": "^17.15.0"
   }
 }
