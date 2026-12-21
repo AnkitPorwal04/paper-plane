@@ -12,6 +12,12 @@ import { Coast } from './coast.js';
 import { Landmass } from './landmass.js';
 import { OCEAN_SIZE, OCEAN_CELLS, WATER_STEP, waveShader } from './water.js';
 
+// Only clusters within the fade range leave the opaque pass for alpha blending.
+const CLOUD_FADE_NEAR = 35;
+const CLOUD_FADE_FAR = 170;
+const CLOUD_FADE_NEAR_SQ = CLOUD_FADE_NEAR ** 2;
+const CLOUD_FADE_FAR_SQ = CLOUD_FADE_FAR ** 2;
+
 function skyDome(sunDir) {
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -196,6 +202,7 @@ class TiledProps {
 }
 
 const yRotation = (rand) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * Math.PI * 2);
+const UP = new THREE.Vector3(0, 1, 0);
 
 export class World {
   // def: a scene from scenes.js. dayLength: seconds for a full day; phase: time of day in [0, 1)
@@ -257,6 +264,24 @@ export class World {
     this.ocean = ocean(this.time, this.coast);
     this.root.add(this.ocean);
     this.cloudMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, emissive: 0xffffff });
+    // Collapse near instances to zero-area triangles in the opaque pass. The original
+    // geometry is drawn separately with fractional opacity by updateNearClouds().
+    this.cloudMaterial.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec3 cloudCentre = (modelMatrix * instanceMatrix[3]).xyz;
+          vec3 toCamera = cameraPosition - cloudCentre;
+          if (dot(toCamera, toCamera) < ${CLOUD_FADE_FAR_SQ.toFixed(1)}) transformed = vec3(0.0);
+        #endif`,
+      );
+    };
+    // Keeps this modified program from sharing a cache key with the other lambert materials.
+    this.cloudMaterial.customProgramCacheKey = () => 'cloud-collapse';
+    // Pooled transparent meshes for near clusters; created on first need, then reused (no per-frame
+    // allocation once warm). Each entry keeps one cloned material for its whole life.
+    this.cloudPool = [];
     this.clouds = new TiledProps(this.root, {
       tileSize: 380, radius: 3, salt: 2, material: this.cloudMaterial,
       variants: [3, 17, 29, 41, 53, 67].map((seed) => cloudGeometry(seed, def.clouds)),
@@ -438,6 +463,11 @@ export class World {
     this.near.material.color.copy(look.hazeNear);
     this.cloudMaterial.emissive.copy(look.cloud);
     this.cloudMaterial.emissiveIntensity = look.cloudI;
+    // The blend pool's cloned materials carry the same tint through day and night.
+    for (const mesh of this.cloudPool) {
+      mesh.material.emissive.copy(look.cloud);
+      mesh.material.emissiveIntensity = look.cloudI;
+    }
     this.stars.material.opacity = look.stars;
     this.stars.visible = look.stars > 0.01;
     this.daylight = Math.max(0, Math.min(1, (sunDir.y + 0.1) / 0.35));
@@ -474,6 +504,34 @@ export class World {
     this.land.update(focus.x, focus.z);
     this.coast?.update();
     this.clouds.update(focus.x, focus.z);
+    this.updateNearClouds(camera);
+  }
+
+  // Give each near cluster its own pooled mesh so the renderer can depth-sort it.
+  updateNearClouds(camera) {
+    let used = 0;
+    for (const item of this.clouds.items) {
+      const distanceSq = camera.position.distanceToSquared(item.position);
+      if (distanceSq <= CLOUD_FADE_NEAR_SQ || distanceSq >= CLOUD_FADE_FAR_SQ) continue;
+      let mesh = this.cloudPool[used];
+      if (!mesh) {
+        mesh = new THREE.Mesh(this.clouds.meshes[item.variant].geometry, this.cloudMaterial.clone());
+        // clone() does not copy onBeforeCompile or customProgramCacheKey, so this is a plain
+        // Lambert: real blending, no depth writes, sorted per cluster by the renderer.
+        mesh.material.transparent = true;
+        mesh.material.depthWrite = false;
+        this.root.add(mesh);
+        this.cloudPool[used] = mesh;
+      }
+      mesh.geometry = this.clouds.meshes[item.variant].geometry;
+      mesh.position.copy(item.position);
+      mesh.quaternion.setFromAxisAngle(UP, item.angle);
+      mesh.scale.copy(item.scale);
+      mesh.material.opacity = THREE.MathUtils.smoothstep(Math.sqrt(distanceSq), CLOUD_FADE_NEAR, CLOUD_FADE_FAR);
+      mesh.visible = true;
+      used++;
+    }
+    for (let i = used; i < this.cloudPool.length; i++) this.cloudPool[i].visible = false;
   }
 
   // Removes this world from the scene and frees its GPU resources.
