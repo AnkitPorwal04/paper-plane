@@ -1,5 +1,5 @@
-// The scenes you can fly in. Each one sets the sky through the day, the islands and their props, the rock pillars
-// (spires), clouds, distant mountains and the rings; flying, birds, sound and the day-night clock are shared.
+// Each scene sets the sky through the day, terrain, props, clouds, distant mountains
+// and rings; flying, birds, sound and the day-night clock are shared.
 //
 // scene: {
 //   name, looks: compiled day-night keys (see daynight.js),
@@ -9,7 +9,7 @@
 //   or a land world with lakes (water wherever the ground dips below y = 0):
 //     ground: { height(x, z), color(h, slope, x, z, out), props(): { variants, kinds, spires },
 //               place(rand, x0, z0, size, height): items for one tile, each drawn up to `ring` tiles away },
-//   spire: { build(seed, variant): unit-height geometry; radiusAt(k): its radius at height fraction k, in units of
+//     spire: { build(seed, variant): unit-height geometry; radiusAt(k): its radius at height fraction k, in units of
 //            the instance's x scale (the plane is pushed out of it); scale(rand): instance scale; minScale },
 //   clouds: { colors, puffs: [min, max] }, mountains: { far: [top, bottom], near: [top, bottom] },
 //   rings: { geometry(), target, next }: ring mesh and material settings for the ring to fly through and the ones after;
@@ -20,19 +20,16 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { compileKeys } from './daynight.js';
-import { rng, pick, jitter, part, glowing } from './geometry.js';
+import { rng, pick, part, glowing } from './geometry.js';
 import { BIG_R, BIG_H, house } from './landscape.js';
 import { noise2, fbm, ridged, smoothstep } from './noise.js';
 import { millTower, millRotor, softServe } from './sweets.js';
-
-const clamp01 = (k) => Math.max(0, Math.min(1, k));
 
 // ---------------------------------------------------------------- islands: golden-hour sea with farms and pines
 
 const ISLANDS = {
   sand: 0xead6a4,
   grass: 0x79b552,
-  rock: 0x8d867c,
   trunk: 0x7a5236,
   leaves: 0x3f7f3a,
   leavesLight: 0x568f3e,
@@ -91,23 +88,6 @@ const islands = {
     },
   },
   layout: { bigChance: 0.22, bigRadius: [150, 260] },
-  spire: {
-    // A jittered rock pillar tapering from radius 1 to 0.4, with a grassy cap.
-    build(seed) {
-      const rand = rng(seed);
-      const body = new THREE.CylinderGeometry(0.4, 1, 1, 8, 4);
-      body.translate(0, 0.5, 0);
-      const cap = new THREE.ConeGeometry(0.5, 0.08, 8);
-      cap.translate(0, 1.03, 0);
-      return mergeGeometries([part(jitter(body, 0.16, rand), ISLANDS.rock), part(cap, ISLANDS.grass)]);
-    },
-    radiusAt: (k) => 1 - 0.6 * clamp01(k),
-    scale(rand) {
-      const r = 8 + rand() * 8;
-      return new THREE.Vector3(r, 60 + rand() * 90, r);
-    },
-    minScale: 8,
-  },
   clouds: { colors: [0xffffff], puffs: [5, 8] },
   mountains: { far: [0xc7b6c4, 0xe9c3a6], near: [0x8e9fbe, 0xd8b9a3] },
   rings: {

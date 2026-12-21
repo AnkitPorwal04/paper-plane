@@ -1,5 +1,5 @@
 // The world of one scene: gradient sky with sun and moon, wave-animated water, distant mountain bands, stars and
-// shooting stars, clouds, and either endless islands and spires on tiles (island scenes) or continuous land with lakes
+// shooting stars, clouds, and either endless islands on tiles (island scenes) or continuous land with lakes
 // and props on tiles (land scenes), all following the player.
 // Budget from the G3 probe: ~1,000 draw calls and ~80k triangles hold 60 fps; this stays well under.
 import * as THREE from 'three';
@@ -311,22 +311,19 @@ export class World {
     this.land.meshes[mill].material = pinwheel;
   }
 
-  // Island scene: small and big islands and spires on tiles over open water.
+  // Island scene: small and big islands on tiles over open water.
   buildIslands(solid) {
-    const { kit, spire, layout } = this.def;
+    const { kit, layout } = this.def;
     // The outermost ring of tiles (1,260+ units away, mostly fogged) gets islands without trees and props.
-    const spires = [spire.build(5, 0), spire.build(9, 1)];
     const landVariants = (props) => [
       islandGeometry(11, kit, null, { props }), islandGeometry(23, kit, null, { props }), islandGeometry(37, kit, null, { props }), // 0-2: wild
       islandGeometry(52, kit, { houses: [1, 2], barn: true, fields: 2 }, { props }), // 3: farm
       islandGeometry(67, kit, { houses: [3, 4], barn: false, fields: 1 }, { props }), // 4: village
-      ...spires, // 5-6
-      largeIslandGeometry(101, kit, { props }), largeIslandGeometry(202, kit, { props }), largeIslandGeometry(303, kit, { props }), // 7-9: big
+      largeIslandGeometry(101, kit, { props }), largeIslandGeometry(202, kit, { props }), largeIslandGeometry(303, kit, { props }), // 5-7: big
     ];
     const near = landVariants(true);
-    this.spireVariants = new Set([5, 6]);
     solid.customProgramCacheKey = () => 'island-shade';
-    this.fields = near.map((geo, i) => (this.spireVariants.has(i) ? null : heightField(geo)));
+    this.fields = near.map(geo => heightField(geo));
     const [bigMin, bigMax] = layout.bigRadius;
     this.land = new TiledProps(this.root, {
       tileSize: 420, radius: 3, salt: 1, material: solid,
@@ -338,25 +335,21 @@ export class World {
         if (rand() < layout.bigChance) {
           const r = bigMin + rand() * (bigMax - bigMin);
           items.push({
-            variant: 7 + Math.floor(rand() * 3),
+            variant: 5 + Math.floor(rand() * 3),
             position: new THREE.Vector3(x0 + size * (0.3 + rand() * 0.4), -1, z0 + size * (0.3 + rand() * 0.4)),
             rotation: yRotation(rand),
             scale: new THREE.Vector3(r, r * (0.36 + rand() * 0.14), r * (0.85 + rand() * 0.15)),
           });
           return items;
         }
-        const n = rand() < 0.25 ? 0 : rand() < 0.7 ? 1 : 2;
+        // Leave open channels between the islands for low flights.
+        const n = rand() < 0.4 ? 0 : rand() < 0.8 ? 1 : 2;
         for (let i = 0; i < n; i++) {
-          const isSpire = rand() < 0.3;
-          let scale;
-          if (isSpire) scale = spire.scale(rand);
-          else {
-            const r = 28 + rand() * 45;
-            scale = new THREE.Vector3(r, r * (0.7 + rand() * 0.5), r);
-          }
+          const r = 28 + rand() * 45;
+          const scale = new THREE.Vector3(r, r * (0.7 + rand() * 0.5), r);
           items.push({
-            variant: isSpire ? 5 + Math.floor(rand() * 2) : rand() < 0.5 ? 3 + Math.floor(rand() * 2) : Math.floor(rand() * 3),
-            position: new THREE.Vector3(x0 + rand() * size, isSpire ? -2 : -1, z0 + rand() * size),
+            variant: rand() < 0.5 ? 3 + Math.floor(rand() * 2) : Math.floor(rand() * 3),
+            position: new THREE.Vector3(x0 + rand() * size, -1, z0 + rand() * size),
             rotation: yRotation(rand),
             scale,
           });
@@ -364,7 +357,7 @@ export class World {
         return items;
       },
     });
-    this.coast = new Coast(this.land, near.map((geo, i) => this.spireVariants.has(i) ? null : shoreProfile(geo)));
+    this.coast = new Coast(this.land, near.map(shoreProfile));
   }
 
   // Height of the land (world y) at (x, z): the terrain (land scenes) and the islands or props placed around the
@@ -403,6 +396,7 @@ export class World {
 
   // Moves point p ({ x, y, z }) sideways out of any spire it is inside of, by the scene's spire profile.
   pushOutOfSpires(p, margin = 5) {
+    if (!this.def.spire) return;
     const { radiusAt } = this.def.spire;
     for (const it of this.land.items) {
       if (!this.spireVariants.has(it.variant)) continue;

@@ -87,7 +87,7 @@ export class Gulls {
     // Seed orbits from world positions, not tile order: incoming islands get
     // flocks immediately and continuing ones don't jump when the grid scrolls.
     for (const { variant, position, scale } of this.land.items) {
-      if (variant !== 4 && variant < 7) continue;
+      if (variant < 4) continue; // wild islands and farms
       this.circle(position, scale.x * 0.86, 45 + scale.y * 0.4, position.x * 0.13 + position.z * 0.17);
     }
     this.mesh.instanceMatrix.needsUpdate = true;

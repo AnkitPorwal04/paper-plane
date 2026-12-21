@@ -6,6 +6,7 @@ import { heightField, sampleField } from '../src/terrain.js';
 import { islandGeometry, largeIslandGeometry, shoreProfile } from '../src/landscape.js';
 import { Coast } from '../src/coast.js';
 import { Gulls } from '../src/gulls.js';
+import { World } from '../src/world.js';
 
 test('a rotated beach keeps its surf and shallows when the player crosses a tile', () => {
   const scale = new THREE.Vector3(180, 85, 150);
@@ -75,21 +76,31 @@ test('surf follows the actual beaches, including inlets, rather than a circular 
   }
 });
 
-// The plane is pushed out to radiusAt(k)·scale + 5 world units; no part of a spire may reach past that,
-// even on the smallest instance (otherwise the plane flies through a rock or a candy cane's hook).
-for (const [id, { spire }] of Object.entries(SCENES)) {
-  test(`${id}: the spire avoidance radius covers the whole spire`, () => {
-    const slack = 5 / spire.minScale;
-    for (const variant of [0, 1]) {
-      const p = spire.build(variant === 0 ? 5 : 9, variant).attributes.position;
-      for (let i = 0; i < p.count; i++) {
-        const r = Math.hypot(p.getX(i), p.getZ(i));
-        const limit = spire.radiusAt(p.getY(i)) + slack;
-        assert.ok(r <= limit, `vertex at height ${p.getY(i).toFixed(3)} is ${r.toFixed(3)} out, limit ${limit.toFixed(3)}`);
-      }
+test('Islands has no sideways obstacles, even over the tallest hills', () => {
+  const world = new World(new THREE.Scene(), SCENES.islands);
+  world.land.update(0, 0);
+  for (const { position } of world.land.items) {
+    const p = { x: position.x + 1, y: 30, z: position.z };
+    const before = { ...p };
+    world.pushOutOfSpires(p);
+    assert.deepEqual(p, before);
+    assert.ok(world.groundHeight(position.x, position.z) > 0);
+  }
+  world.dispose();
+});
+
+test('Candy Kingdom: the avoidance radius covers the whole candy cane hook', () => {
+  const { spire } = SCENES.candy;
+  const slack = 5 / spire.minScale;
+  for (const variant of [0, 1]) {
+    const p = spire.build(variant === 0 ? 5 : 9, variant).attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const r = Math.hypot(p.getX(i), p.getZ(i));
+      const limit = spire.radiusAt(p.getY(i)) + slack;
+      assert.ok(r <= limit, `vertex at height ${p.getY(i).toFixed(3)} is ${r.toFixed(3)} out, limit ${limit.toFixed(3)}`);
     }
-  });
-}
+  }
+});
 
 test('a thin upright disc between height-map samples still counts as land', () => {
   // A disc 0.02 thick standing on edge, its plane between two sample rows (cell size 3/64 ≈ 0.047).
