@@ -364,6 +364,7 @@ const touchDevice = () => matchMedia('(pointer: coarse)').matches
 function controlFlags() {
   return {
     remote: input.motion.available,
+    gamepad: input.gamepadConnected,
     touch: touchDevice(),
     tilt: input.gyro.active,
     tiltAvailable: input.gyro.available && !input.motion.available,
@@ -379,7 +380,8 @@ function tiltButton() {
 async function enableTilt(button) {
   const on = await input.gyro.enable();
   button.textContent = tiltLabel();
-  $('help').textContent = on ? controlCopy(controlFlags()).help : 'Tilt permission denied. Drag to steer.';
+  $('help').textContent = on ? controlCopy(controlFlags()).help
+    : 'Tilt permission denied. Drag to steer.' + (input.gamepadConnected ? ' · ' + controlCopy(controlFlags()).help : '');
 }
 
 function start() {
@@ -417,17 +419,30 @@ input.on('pause', () => {
   if (state === 'play') pause();
   else if (state === 'pause') resume();
 });
-// Up/Down treat the picker as one row and enter it at the selected scene.
-addEventListener('keydown', (e) => {
-  if (!menuOpen() || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-  e.preventDefault();
+// Keyboard and gamepad share the same focus order. Up/Down treat the picker as
+// one row and enter at the selected scene; Left/Right move within that row.
+function moveMenuFocus(direction) {
+  if (!menuOpen()) return;
   const el = document.activeElement;
   const picker = scenePicker.element;
+  if (direction === 'left' || direction === 'right') {
+    if (picker.contains(el)) scenePicker.moveFocus(direction === 'right' ? 1 : -1);
+    return;
+  }
   const row = picker.contains(el) ? picker : el;
   const box = $('buttons');
   const next = row.parentElement !== box ? box.firstElementChild
-    : e.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling;
+    : direction === 'down' ? row.nextElementSibling : row.previousElementSibling;
   (next === picker ? picker.querySelector('[aria-pressed="true"]') : next)?.focus();
+}
+input.on('navigate', moveMenuFocus);
+input.on('gamepadChanged', () => {
+  if (menuOpen()) $('help').textContent = controlCopy(controlFlags()).help;
+});
+addEventListener('keydown', (e) => {
+  if (!menuOpen() || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+  e.preventDefault();
+  moveMenuFocus(e.key === 'ArrowDown' ? 'down' : 'up');
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {

@@ -26,16 +26,20 @@ export function createScenePicker(choices, selectedId, onSelect) {
     return b;
   });
 
-  element.addEventListener('keydown', (e) => {
-    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
+  function moveFocus(step) {
     const at = buttons.indexOf(document.activeElement);
     // Clamp at the ends, like the menu's Up/Down; from no focus, enter at the near end.
     const next = at < 0
       ? buttons[step > 0 ? 0 : buttons.length - 1]
       : buttons[Math.max(0, Math.min(buttons.length - 1, at + step))];
     next.focus();
+  }
+
+  element.addEventListener('keydown', (e) => {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    moveFocus(step);
   });
 
   // Restate the chosen scene without re-rendering: only the aria-pressed flags change. An id that
@@ -46,5 +50,5 @@ export function createScenePicker(choices, selectedId, onSelect) {
     for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.scene === id));
   }
 
-  return { element, select };
+  return { element, select, moveFocus };
 }

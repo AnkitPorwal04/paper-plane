@@ -10,6 +10,18 @@ const REMOTE = {
   help: 'Tilt the remote: roll to turn, tip up or down to climb or dive · Wheel: speed · OK: re-centre · Back: pause',
   start: 'Centred: hold the remote like this to fly level'
 };
+const GAMEPAD = {
+  help: 'Gamepad: left stick steers · Triggers: speed · A: select/re-centre · Start: pause/resume · D-pad or stick: menu focus',
+  start: 'Steer with the left stick · Triggers: speed · A: re-centre'
+};
+const REMOTE_GAMEPAD = {
+  help: 'Remote tilt steers when fresh · Wheel: speed · OK: re-centre · Back: pause · Gamepad: D-pad/stick focus, A select, Start pause',
+  start: 'Centred: hold the remote like this to fly level'
+};
+const TOUCH_TILT_GAMEPAD = {
+  help: 'Phone tilt steers when fresh · Gamepad: D-pad/stick focus, A select/re-centre, Start pause/resume',
+  start: 'Tilt to fly — hold the phone comfortably'
+};
 const DESKTOP = {
   help: 'Steer with the mouse or arrow keys · Scroll: speed · Esc: pause',
   start: 'Steer with the mouse or the arrow keys'
@@ -28,8 +40,9 @@ const TOUCH_DRAG = {
   start: 'Drag to steer the plane'
 };
 
-export function controlCopy({ remote = false, touch = false, tilt = false, tiltAvailable = false } = {}) {
-  if (remote) return REMOTE;
+export function controlCopy({ remote = false, touch = false, tilt = false, tiltAvailable = false, gamepad = false } = {}) {
+  if (remote) return gamepad ? REMOTE_GAMEPAD : REMOTE;
+  if (gamepad) return touch && tilt ? TOUCH_TILT_GAMEPAD : GAMEPAD;
   if (touch) {
     if (tilt) return TOUCH_TILT;
     if (tiltAvailable) return TOUCH_DRAG_TILT;

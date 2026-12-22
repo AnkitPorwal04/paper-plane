@@ -21,7 +21,8 @@ export class Input {
     this.keys = new Set();
     this.pointer = null;
     this.gamepad = new GamepadInput();
-    this.handlers = { ok: [], back: [], pause: [] };
+    this.gamepadConnected = false;
+    this.handlers = { ok: [], back: [], pause: [], navigate: [], gamepadChanged: [] };
     this.okAt = 0;
     this.motion = new MotionSensor((r) => { this.tilt = tiltFromGravity(r.gravity) ?? this.tilt; });
     this.gyro = new PhoneMotion((r) => { this.tilt = { pitchUp: r.pitch, rollRight: r.roll }; });
@@ -49,13 +50,13 @@ export class Input {
 
   on(event, fn) { this.handlers[event].push(fn); }
 
-  fire(event) {
+  fire(event, value) {
     if (event === 'ok') {
       const now = performance.now();
       if (now - this.okAt < 300) return;
       this.okAt = now;
     }
-    for (const fn of this.handlers[event]) fn();
+    for (const fn of this.handlers[event]) fn(value);
   }
 
   onKey(e, down) {
@@ -83,6 +84,11 @@ export class Input {
     const keyBank = (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0);
     const keyPitch = (k.has('ArrowUp') ? 1 : 0) - (k.has('ArrowDown') ? 1 : 0);
     const gamepad = this.gamepad.update(connectedGamepads(), now);
+    if (this.gamepadConnected !== !!gamepad) {
+      this.gamepadConnected = !!gamepad;
+      this.fire('gamepadChanged');
+    }
+    if (gamepad?.navigate) this.fire('navigate', gamepad.navigate);
     if (gamepad?.ok) this.fire('ok');
     if (gamepad?.start) this.fire('pause');
     let bank = 0;

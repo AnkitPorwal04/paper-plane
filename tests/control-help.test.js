@@ -72,3 +72,22 @@ test('touch copy never promises pause or re-centre without the remote', () => {
     omits(c.help, 'wheel');
   }
 });
+test('connected gamepad copy explains navigation, selection, speed and pause', () => {
+  const c = controlCopy({ gamepad: true });
+  both(c);
+  for (const word of ['gamepad', 'stick', 'triggers', 'a:', 'start:', 'd-pad', 'pause', 'focus']) says(c.help, word);
+  says(c.start, 'stick');
+  omits(controlCopy({ gamepad: false }).help, 'gamepad');
+});
+
+test('remote and active phone tilt retain priority with a connected gamepad', () => {
+  const remote = controlCopy({ remote: true, gamepad: true, touch: true, tilt: true });
+  says(remote.help, 'remote');
+  says(remote.help, 'gamepad');
+  says(remote.help, 'focus');
+  says(remote.start, 'remote');
+  const phone = controlCopy({ touch: true, tilt: true, gamepad: true });
+  says(phone.help, 'phone tilt');
+  says(phone.help, 'gamepad');
+  says(phone.start, 'tilt');
+});
