@@ -3,20 +3,35 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project numbers its releases with `vX.Y.Z` tags.
 
-## [0.9.4] - 2026-12-22
+## [Unreleased]
+
+### Added
+
+- Contact shadows and baked occlusion ground the Candy props; Quality High now renders at the display's resolution on HiDPI screens (capped at 2x, and at 1x on TVs and low-memory devices).
+- The status report carries p95 frame time and long-frame counts, and the performance budget test covers a full live frame at every quality.
 
 ### Changed
 
-- The title screen flies a predefined gentle weave instead of circling right forever.
-### Added
-
-- A Language button in the title and pause menus cycles English and Brazilian Portuguese, remembers the choice, and relabels the whole menu at once.
+- Quality, Language, Time, Up/Down, Music and Sounds moved from the title and pause menus into an **Options** menu with a Back button.
+- Distant clouds and off-screen props are culled and only touched instance buffers are uploaded, cutting the triangle and upload spikes at tile crossings.
+- The sky draws last among opaque meshes, so covered sky pixels are no longer shaded.
+- Holding Back or Enter no longer punches through two menus at once.
 
 ## [0.9.5] - 2026-12-22
 
 ### Changed
 
 - The speed bar moved to the bottom centre, shrank, went pale, dims while idle and hides in Zen Mode.
+
+## [0.9.4] - 2026-12-22
+
+### Changed
+
+- The title screen flies a predefined gentle weave instead of circling right forever.
+
+### Added
+
+- A Language button in the title and pause menus cycles English and Brazilian Portuguese, remembers the choice, and relabels the whole menu at once.
 
 ## [0.9.3] - 2026-12-22
 
