@@ -3,11 +3,69 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project numbers its releases with `vX.Y.Z` tags.
 
-## [Unreleased]
+## [0.9.6] - 2026-12-22
+
+### Added
+
+- Contact shadows and baked occlusion ground the Candy props; Quality High now renders at the display's resolution on HiDPI screens (capped at 2x, and at 1x on TVs and low-memory devices).
+- The status report carries p95 frame time and long-frame counts, and the performance budget test covers a full live frame at every quality.
+
+### Changed
+
+- Quality, Language, Time, Up/Down, Music and Sounds moved from the title and pause menus into an **Options** menu with a Back button.
+- Distant clouds and off-screen props are culled and only touched instance buffers are uploaded, cutting the triangle and upload spikes at tile crossings.
+- The sky draws last among opaque meshes, so covered sky pixels are no longer shaded.
+- Holding Back or Enter no longer punches through two menus at once.
+
+## [0.9.5] - 2026-12-22
+
+### Changed
+
+- The speed bar moved to the bottom centre, shrank, went pale, dims while idle and hides in Zen Mode.
+
+## [0.9.4] - 2026-12-22
+
+### Changed
+
+- The title screen flies a predefined gentle weave instead of circling right forever.
+
+### Added
+
+- A Language button in the title and pause menus cycles English and Brazilian Portuguese, remembers the choice, and relabels the whole menu at once.
+
+## [0.9.3] - 2026-12-22
+
+### Added
+
+- Brazilian Portuguese: menus, scene names, Time modes and on-screen hints now come in English and pt-BR, picked from the browser or TV language at start-up; `?lang=pt-BR` or `?lang=en` overrides it for one visit.
+
+## [0.9.2] - 2026-12-22
+
+### Removed
+
+- The title menu tagline; the menu opens straight on the title and the Fly button.
+
+## [0.9.1] - 2026-12-22
+
+### Added
+
+- The title menu shows the release version the build was stamped with, in the corner; the pause menu stays clean.
+
+## [0.9.0] - 2026-12-22
+
+### Added
+
+- Wildlife notices you: skim past gulls and they scatter, fly close to birds or butterflies and they swirl up, then everyone settles back a couple of seconds after you have gone.
+
+## [0.8.0] - 2026-12-22
 
 ### Added
 
 - Quality: Low/Medium/High in the title and pause menus, so weaker TVs can hold 60 fps. Low renders at three quarters of the resolution, switches to plainer distant scenery sooner and draws fewer stars, rocks, creatures and balloons; High keeps detail further out. Medium is the default, the choice is remembered, and `?quality=` overrides it for one visit.
+
+### Fixed
+
+- Candy Kingdom villages, castles and other landmarks now grow out of the ground as you approach instead of popping into view.
 
 ## [0.7.0] - 2026-12-21
 
@@ -70,6 +128,12 @@ First public release.
 - CI that lints, tests and packages on every push and pull request; tag pushes publish a GitHub Release with the `.ipk` and a Homebrew Channel manifest (`com.rogger.paperplane.manifest.json`, sha256 of the package).
 - MIT license.
 
+[0.9.4]: https://github.com/RoggerFabri/paper-plane/releases/tag/v0.9.4
+[0.9.3]: https://github.com/RoggerFabri/paper-plane/releases/tag/v0.9.3
+[0.9.2]: https://github.com/RoggerFabri/paper-plane/releases/tag/v0.9.2
+[0.9.1]: https://github.com/RoggerFabri/paper-plane/releases/tag/v0.9.1
+[0.9.0]: https://github.com/RoggerFabri/paper-plane/releases/tag/v0.9.0
+[0.8.0]: https://github.com/RoggerFabri/paper-plane/releases/tag/v0.8.0
 [0.7.0]: https://github.com/RoggerFabri/paper-plane/releases/tag/v0.7.0
 [0.6.0]: https://github.com/RoggerFabri/paper-plane/releases/tag/v0.6.0
 [0.5.0]: https://github.com/RoggerFabri/paper-plane/releases/tag/v0.5.0

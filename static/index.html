@@ -12,8 +12,9 @@
     .hud { position: fixed; display: none; text-shadow: 0 2px 8px rgba(40, 30, 60, 0.45); pointer-events: none; }
     body.playing .hud { display: block; }
 
-    #speed { bottom: 56px; left: 64px; width: 280px; height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.25); overflow: hidden; }
-    #speedFill { height: 100%; width: 40%; background: linear-gradient(90deg, #fff3c4, #ffb347); }
+    /* Reference info, not an instrument: small, pale, centred, and fading back when ignored. */
+    #speed { bottom: 40px; left: 50%; transform: translateX(-50%); width: 180px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.16); overflow: hidden; transition: opacity 0.8s ease; }
+    #speedFill { height: 100%; width: 40%; background: rgba(255, 255, 255, 0.7); }
 
     #arrow { width: 0; height: 0; border-top: 22px solid transparent; border-bottom: 22px solid transparent; border-left: 40px solid #ffc83d; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35)); }
 
@@ -35,8 +36,10 @@
     #overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; overflow: auto; background: radial-gradient(ellipse at center, rgba(20, 30, 60, 0.15), rgba(20, 30, 60, 0.55)); }
     #overlay.show { display: flex; }
     .panel { text-align: center; text-shadow: 0 3px 14px rgba(30, 20, 60, 0.5); margin: auto; padding: 24px 12px; }
-    #title { margin: 0; font-size: 120px; font-weight: 800; letter-spacing: 0.02em; }
-    #subtitle { margin: 8px 0 40px; font-size: 34px; opacity: 0.92; }
+    #title { margin: 0 0 48px; font-size: 120px; font-weight: 800; letter-spacing: 0.02em; }
+    /* Pinned to the corner, not in the panel flow: the title menu is tall and the stamp must
+       stay on screen at any viewport. */
+    #version { position: fixed; right: 22px; bottom: 14px; margin: 0; font-size: 18px; opacity: 0.5; letter-spacing: 0.08em; }
     #buttons { display: flex; flex-direction: column; align-items: center; gap: 14px; }
     #buttons button { min-width: 420px; padding: 18px 36px; border: 3px solid rgba(255, 255, 255, 0.7); border-radius: 48px; background: rgba(255, 255, 255, 0.12); color: #fff; font-family: inherit; font-size: 34px; font-weight: 600; line-height: 1; cursor: pointer; outline: none; }
     #buttons button:focus, #buttons button:hover { background: #ffc83d; border-color: #ffc83d; color: #3a2a10; text-shadow: none; }
@@ -52,8 +55,7 @@
     #help { margin-top: 32px; font-size: 24px; opacity: 0.85; }
     #fps { position: fixed; top: 12px; right: 16px; font: 18px monospace; text-shadow: 0 1px 3px #000; }
     @media (max-height: 930px) {
-      #title { font-size: 11vh; }
-      #subtitle { font-size: 3.5vh; margin: 0 0 3vh; }
+      #title { font-size: 11vh; margin: 0 0 3vh; }
       #buttons { gap: 1.4vh; }
       #buttons button { min-width: min(420px, 85vw); font-size: 3.6vh; padding: 1.6vh 3vh; }
       #overlay .scene-picker { gap: 1.2vh; }
@@ -63,14 +65,13 @@
     /* Narrow phones (390px and under): everything shrinks to fit the width, scene names stay
        legible on one row, and the HUD notes wrap instead of running off screen. */
     @media (max-width: 480px) {
-      #title { font-size: 12vw; }
-      #subtitle { font-size: 17px; margin: 6px 0 22px; }
+      #title { font-size: 12vw; margin: 0 0 28px; }
       #buttons { gap: 10px; }
       #buttons button { min-width: min(300px, 86vw); font-size: 17px; padding: 12px 22px; }
       #overlay .scene-picker { gap: 8px; }
       #overlay .scene-picker button { min-height: 44px; padding: 8px 14px; font-size: 15px; }
       #help { font-size: 13px; margin: 22px 4vw 0; }
-      #speed { left: 24px; bottom: 32px; width: min(280px, calc(100vw - 48px)); }
+      #speed { bottom: 28px; width: min(180px, 60vw); }
       .note { font-size: 15px; padding: 9px 16px; white-space: normal; max-width: calc(100vw - 24px); text-align: center; }
       .landmark { font-size: 14px; letter-spacing: 0.22em; }
       .landmark .dot { width: 3px; height: 3px; margin-right: 8px; }
@@ -80,16 +81,16 @@
 <body>
   <div id="speed" class="hud"><div id="speedFill"></div></div>
   <div id="arrow" class="hud"></div>
-  <div id="hint" class="note">Move the remote a little to keep steering</div>
+  <div id="hint" class="note"></div>
   <div id="toast" class="note"></div>
   <div id="labels"></div>
   <div id="fps"></div>
   <div id="overlay">
     <div class="panel">
       <h1 id="title"></h1>
-      <p id="subtitle"></p>
       <div id="buttons"></div>
       <p id="help" aria-live="polite"></p>
+      <p id="version" hidden></p>
     </div>
   </div>
   <script src="vendor/webOSTV.js"></script>

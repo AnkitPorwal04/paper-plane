@@ -1,33 +1,37 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { SCENES } from '../src/scenes.js';
-import { World } from '../src/world.js';
+import { SCENES, SCENE_ORDER } from '../src/scenes.js';
+import { liveFrame } from './live-frame.js';
 
-// The reference G3 budget in the README. Counting submitted world geometry
-// without camera culling is conservative; mesh count is a draw-call proxy,
-// not measured GPU timing or a guarantee of 60 fps.
+// The reference G3 budget in the README. Props and clouds count as the world culls them for the camera; every
+// other mesh counts whether or not three.js would cull it, which is conservative. Mesh count is a draw-call
+// proxy, not measured GPU timing or a guarantee of 60 fps.
 const MAX_TRIANGLES = 80_000;
 const MAX_MESHES = 1_000;
 
-function worldCounts(scene) {
+function frameCounts(scene) {
   let triangles = 0;
   let meshes = 0;
-  scene.traverseVisible(mesh => {
+  scene.traverseVisible((mesh) => {
     if (!mesh.isMesh) return;
     const instances = mesh.isInstancedMesh ? mesh.count : 1;
     if (instances === 0) return;
     const { index, attributes } = mesh.geometry;
-    triangles += (index?.count ?? attributes.position.count) / 3 * instances;
-    meshes++;
+    // three.js draws a transparent double-sided mesh twice, back faces then front.
+    const { transparent, side, forceSinglePass } = mesh.material;
+    const passes = transparent && side === THREE.DoubleSide && !forceSinglePass ? 2 : 1;
+    triangles += (index?.count ?? attributes.position.count) / 3 * instances * passes;
+    meshes += passes;
   });
   return { triangles, meshes };
 }
 
-test('budget counts indexed and unindexed geometry, active instances and visible meshes', () => {
+test('budget counts indexed and unindexed geometry, active instances, visible meshes and both passes', () => {
   const scene = new THREE.Scene();
   const geo = new THREE.PlaneGeometry(1, 1); // two indexed triangles
   const material = new THREE.MeshBasicMaterial();
+  const twice = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide });
   const instanced = new THREE.InstancedMesh(geo, material, 10);
   instanced.count = 3;
   const empty = new THREE.InstancedMesh(geo, material, 10);
@@ -38,43 +42,47 @@ test('budget counts indexed and unindexed geometry, active instances and visible
   hidden.add(new THREE.Mesh(geo, material));
   scene.add(instanced, empty, new THREE.Mesh(unindexed, material), hidden);
   try {
-    assert.deepEqual(worldCounts(scene), { triangles: 8, meshes: 2 });
+    assert.deepEqual(frameCounts(scene), { triangles: 8, meshes: 2 });
+    scene.add(new THREE.Mesh(geo, twice));
+    assert.deepEqual(frameCounts(scene), { triangles: 12, meshes: 4 });
   } finally {
     geo.dispose();
     unindexed.dispose();
     material.dispose();
+    twice.dispose();
     instanced.dispose();
     empty.dispose();
   }
 });
 
-// Terrain scenes only: Deep Space has no day-night look to sample, and its budget is pinned in
-// deep-space-world.test.js (no clock involved there).
-for (const [id, def] of Object.entries(SCENES).filter(([, sceneDef]) => sceneDef.looks)) {
-  test(`${id}: generated world stays within the reference triangle and mesh budgets`, () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.5, 2600);
-    const world = new World(scene, def, { phase: 0.25 });
-    const focus = new THREE.Vector3();
-    try {
-      // Sample seeded tiles around the origin, across positive/negative tile
-      // transitions and farther away. Day and night differ in visible meshes.
-      for (const phase of [0.25, 0.75]) {
-        world.phase = phase;
-        world.applyTimeOfDay();
-        for (const [x, z] of [[0, 0], [420, 0], [-420, -420], [1500, 1800], [-1800, 1600]]) {
-          focus.set(x, 120, z);
-          camera.position.set(x, 120, z + 12);
-          world.update(0, camera, focus);
-          const { triangles, meshes } = worldCounts(scene);
-          const at = `${id} phase ${phase} at (${x}, ${z})`;
-          assert.ok(triangles > 0 && meshes > 0, `${at}: no geometry generated`);
-          assert.ok(triangles <= MAX_TRIANGLES, `${at}: ${triangles} triangles > ${MAX_TRIANGLES}`);
-          assert.ok(meshes <= MAX_MESHES, `${at}: ${meshes} meshes > ${MAX_MESHES}`);
+const POSITIONS = [[0, 0], [420, 0], [-420, -420], [1500, 1800], [-1800, 1600]];
+const HEADINGS = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+
+for (const id of SCENE_ORDER) {
+  for (const level of ['low', 'medium', 'high']) {
+    test(`${id} at ${level}: a live frame stays within the reference triangle and mesh budgets`, (t) => {
+      const frame = liveFrame(SCENES[id], level);
+      let worst = { triangles: 0, meshes: 0 };
+      try {
+        // Seeded tiles around the origin, across positive/negative tile transitions and farther away,
+        // looking every way. Day and night differ in visible meshes.
+        for (const phase of [0.25, 0.75]) {
+          for (const [x, z] of POSITIONS) {
+            for (const heading of HEADINGS) {
+              frame.render(x, z, heading, phase);
+              const { triangles, meshes } = frameCounts(frame.scene);
+              const at = `${id} ${level} phase ${phase} at (${x}, ${z}) heading ${heading.toFixed(2)}`;
+              assert.ok(triangles > 0 && meshes > 0, `${at}: no geometry generated`);
+              assert.ok(triangles <= MAX_TRIANGLES, `${at}: ${triangles} triangles > ${MAX_TRIANGLES}`);
+              assert.ok(meshes <= MAX_MESHES, `${at}: ${meshes} meshes > ${MAX_MESHES}`);
+              worst = { triangles: Math.max(worst.triangles, triangles), meshes: Math.max(worst.meshes, meshes) };
+            }
+          }
         }
+        t.diagnostic(`${id} ${level}: worst frame ${worst.triangles} triangles, ${worst.meshes} meshes`);
+      } finally {
+        frame.dispose();
       }
-    } finally {
-      world.dispose();
-    }
-  });
+    });
+  }
 }

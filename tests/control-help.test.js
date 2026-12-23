@@ -91,3 +91,12 @@ test('remote and active phone tilt retain priority with a connected gamepad', ()
   says(phone.help, 'gamepad');
   says(phone.start, 'tilt');
 });
+
+test('gamepad help is localized in Portuguese, including combined input modes', () => {
+  const gamepad = controlCopy({ gamepad: true }, 'pt-BR');
+  says(gamepad.help, 'analógico');
+  says(gamepad.help, 'gatilhos');
+  says(gamepad.start, 'pilote');
+  says(controlCopy({ remote: true, gamepad: true }, 'pt-BR').help, 'roda');
+  says(controlCopy({ touch: true, tilt: true, gamepad: true }, 'pt-BR').help, 'celular');
+});

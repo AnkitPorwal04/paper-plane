@@ -6,7 +6,9 @@ import { QUALITY_LEVELS, levelEffects, loadQuality, saveQuality } from './qualit
 import { SCENES, SCENE_ORDER } from './scenes.js';
 import { createScenePicker } from './scene-picker.js';
 import { controlCopy } from './control-help.js';
+import { t, resolveLocale, LANGUAGES, languageName } from './strings.js';
 import { Birds } from './birds.js';
+import { idleControls } from './title-idle.js';
 import { Balloons } from './balloons.js';
 import { Boats } from './boats.js';
 import { Gulls } from './gulls.js';
@@ -18,12 +20,19 @@ import { FLIGHT, createFlightState, stepFlight } from './flight.js';
 import { nudgeOffSpaceBodies } from './space-flight.js';
 import { SPACE_LANDMARKS } from './deep-space.js';
 import { createReveals, updateReveals } from './landmark-reveal.js';
+import { createSpeedFade, stepSpeedFade } from './speed-fade.js';
 import { SoundScape } from './audio.js';
+import { createFrameStats } from './frame-stats.js';
 
 const launch = JSON.parse(window.webOSSystem?.launchParams || window.PalmSystem?.launchParams || '{}');
 const query = new URLSearchParams(location.search);
 const debug = !!launch.debug || query.has('debug');
 const $ = (id) => document.getElementById(id);
+// Menu and hint language: launch param, then ?lang=, then the saved choice, then the browser's.
+let LANG = resolveLocale(launch.lang, query.get('lang'), localStorage.getItem('lang'), navigator.language);
+const tr = (key) => t(LANG, key);
+document.documentElement.lang = LANG;
+$('hint').textContent = tr('hint.stalled');
 
 // ---------------------------------------------------------------- telemetry (dev builds: posts to the collector on the Mac)
 const COLLECTOR = __COLLECTOR__;
@@ -41,12 +50,31 @@ setInterval(() => {
 }, 2000);
 addEventListener('error', (e) => report('error', { message: e.message, src: e.filename, line: e.lineno }));
 
+// The release tag the build was stamped with (CI writes dist/appinfo.json); the title menu shows it.
+let appVersionText = '';
+fetch('./appinfo.json')
+  .then((r) => r.json())
+  .then((j) => {
+    appVersionText = `v${j.version}`;
+    if (openMenu === 'title') {
+      $('version').textContent = appVersionText;
+      $('version').hidden = false;
+    }
+  })
+  .catch(() => {});
+
 // ---------------------------------------------------------------- scene
 const antialias = launch.aa !== false && query.get('aa') !== '0';
 // Graphics quality: launch param, then ?quality=, then the menu's stored choice, then Medium. One object,
 // changed in place, so everything that reads it sees the current level.
 const startLevel = [launch.quality, query.get('quality')].find((level) => QUALITY_LEVELS.includes(level)) ?? loadQuality(localStorage);
-const quality = { level: startLevel, ...levelEffects(startLevel) };
+// What High's resolution depends on; read on every use, as zoom and a move to another screen change the ratio.
+const device = () => ({
+  devicePixelRatio: window.devicePixelRatio,
+  deviceMemory: navigator.deviceMemory,
+  tv: !!(window.webOSSystem || window.PalmSystem),
+});
+const quality = { level: startLevel, ...levelEffects(startLevel, device()) };
 const renderer = new THREE.WebGLRenderer({ antialias, powerPreference: 'high-performance' });
 renderer.setPixelRatio(quality.pixelRatio);
 renderer.setSize(innerWidth, innerHeight);
@@ -54,6 +82,8 @@ document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.5, 2600);
 addEventListener('resize', () => {
+  const { pixelRatio } = levelEffects(quality.level, device());
+  if (pixelRatio !== quality.pixelRatio) renderer.setPixelRatio((quality.pixelRatio = pixelRatio));
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
@@ -118,18 +148,18 @@ function spawnFlight() {
   if (spawn) Object.assign(flight, spawn, { pitch: 0, bank: 0, speed: 32 });
 }
 spawnFlight();
-const AUTOPILOT = { bank: 0.22, pitch: 0, throttle: 0.35 };
 let state = 'title';
 
 // ---------------------------------------------------------------- menus
-const pitchLabel = () => `Up/Down: ${input.invertPitch ? 'Inverted' : 'Normal'}`;
+const pitchLabel = () => `${tr('menu.pitch')}: ${tr(input.invertPitch ? 'value.inverted' : 'value.normal')}`;
+const onOff = (on) => tr(on ? 'value.on' : 'value.off');
 function togglePitch(button) {
   input.invertPitch = !input.invertPitch;
   localStorage.setItem('invertPitch', input.invertPitch ? '1' : '0');
   button.textContent = pitchLabel();
 }
 let zenMode = localStorage.getItem('zenMode') === '1';
-const zenLabel = () => `Zen Mode: ${zenMode ? 'On' : 'Off'}`;
+const zenLabel = () => `${tr('menu.zen')}: ${onOff(zenMode)}`;
 function toggleZen(button) {
   zenMode = !zenMode;
   localStorage.setItem('zenMode', zenMode ? '1' : '0');
@@ -137,12 +167,23 @@ function toggleZen(button) {
   button.setAttribute('aria-pressed', zenMode ? 'true' : 'false');
   if (zenMode) rings.clear();
   else if (state !== 'title') rings.reset(flight); // the course resumes from the live flight, never a reset of it
+  syncSpeedHidden();
   report('zen', { on: zenMode });
 }
-const qualityLabel = () => `Quality: ${quality.level[0].toUpperCase()}${quality.level.slice(1)}`;
+const qualityLabel = () => `${tr('menu.quality')}: ${tr(`quality.${quality.level}`)}`;
+const languageLabel = () => `${tr('menu.language')}: ${languageName(LANG)}`;
+function cycleLanguage() {
+  LANG = LANGUAGES[(LANGUAGES.indexOf(LANG) + 1) % LANGUAGES.length];
+  localStorage.setItem('lang', LANG);
+  document.documentElement.lang = LANG;
+  scenePicker = makeScenePicker(); // the pills' names are frozen at build, so rebuild them too
+  report('lang', { lang: LANG });
+  // Every label changes at once, so the whole menu rebuilds with focus kept on this button.
+  showMenu(openMenu, languageLabel());
+}
 function cycleQuality(button) {
   const level = QUALITY_LEVELS[(QUALITY_LEVELS.indexOf(quality.level) + 1) % QUALITY_LEVELS.length];
-  Object.assign(quality, { level }, levelEffects(level));
+  Object.assign(quality, { level }, levelEffects(level, device()));
   saveQuality(localStorage, level);
   renderer.setPixelRatio(quality.pixelRatio); // also resizes the drawing buffer
   applyWorldQuality();
@@ -150,7 +191,9 @@ function cycleQuality(button) {
   report('quality', { quality: level });
 }
 
-const scenePicker = createScenePicker(SCENE_ORDER.map((id) => [id, SCENES[id].name]), sceneId, setScene);
+const makeScenePicker = () =>
+  createScenePicker(tr('scene.picker'), SCENE_ORDER.map((id) => [id, tr(SCENES[id].nameKey)]), sceneId, setScene);
+let scenePicker = makeScenePicker();
 
 function setScene(id) {
   if (id === sceneId) return;
@@ -184,13 +227,10 @@ function setScene(id) {
   // runs there anyway once they do.)
   if (world.space) placeCamera(0);
   if (state !== 'title' && !zenMode) rings.reset(flight);
-  // The Time button shows the new scene's modes right away (or steps aside in Deep Space); the menu is
-  // not rebuilt, so focus stays put.
-  syncTimeButton();
   report('scene', { scene: sceneId });
 }
 // Cycles the current scene's time modes on the live world; fixed modes jump straight to their hour.
-const timeLabel = () => modeTimeLabel(SCENES[sceneId], timeModeId, world.dayLength);
+const timeLabel = () => modeTimeLabel(SCENES[sceneId], timeModeId, world.dayLength, LANG);
 function nextTime(button) {
   const mode = nextTimeMode(SCENES[sceneId], timeModeId);
   timeModeId = mode.id;
@@ -199,8 +239,8 @@ function nextTime(button) {
   button.textContent = timeLabel();
   report('time', { time: timeModeId });
 }
-const musicLabel = () => `Music: ${sound.musicOn ? 'On' : 'Off'}`;
-const soundsLabel = () => `Sounds: ${sound.soundsOn ? 'On' : 'Off'}`;
+const musicLabel = () => `${tr('menu.music')}: ${onOff(sound.musicOn)}`;
+const soundsLabel = () => `${tr('menu.sounds')}: ${onOff(sound.soundsOn)}`;
 function toggleMusic(button) {
   sound.setMusic(!sound.musicOn);
   button.textContent = musicLabel();
@@ -214,22 +254,25 @@ function exitApp() {
   if (window.webOS?.platformBack) window.webOS.platformBack();
   else window.close();
 }
-// Deep Space has a single fixed time, so its menu has no Time button at all.
 const timeRow = () => (hasTimeModes() ? [[timeLabel(), nextTime]] : []);
-const menuOptions = () => [
-  scenePicker.element, ...tiltButton(), [zenLabel(), toggleZen], [qualityLabel(), cycleQuality], ...timeRow(),
-  [pitchLabel(), togglePitch], [musicLabel(), toggleMusic], [soundsLabel(), toggleSounds],
-];
+// The rows title and pause share; the rest of the settings live under Options.
+const flightRows = () => [scenePicker.element, ...tiltButton(), [zenLabel(), toggleZen], [tr('menu.options'), openOptions]];
 const MENUS = {
   title: () => ({
     title: 'Paper Plane',
-    subtitle: 'Fly anywhere. The rings are there if you feel like it.',
-    buttons: [['Fly', start], ...menuOptions()],
+    buttons: [[tr('menu.fly'), start], ...flightRows()],
   }),
   pause: () => ({
-    title: 'Paused',
-    subtitle: '',
-    buttons: [['Resume', resume], ...menuOptions(), ['Quit', exitApp]],
+    title: tr('menu.paused'),
+    buttons: [[tr('menu.resume'), resume], ...flightRows(), [tr('menu.quit'), exitApp]],
+  }),
+  options: () => ({
+    title: tr('menu.options'),
+    buttons: [
+      [qualityLabel(), cycleQuality], [languageLabel(), cycleLanguage], ...timeRow(),
+      [pitchLabel(), togglePitch], [musicLabel(), toggleMusic], [soundsLabel(), toggleSounds],
+      [tr('menu.back'), closeOptions],
+    ],
   }),
 };
 
@@ -240,54 +283,41 @@ function setCursorHidden(hidden) {
   window.webOSSystem?.setCursor?.(hidden ? './cursor_blank.png' : 'default');
 }
 
-// The Time button of the open menu, so a scene switch can relabel it without rebuilding the menu.
-// Deep Space has one fixed time: there the button is taken out of the menu (and if it had the focus, the
-// pitch button takes it) and put back before the pitch button when a terrain scene returns.
-let timeButton = null;
-let pitchButton = null;
+// Deep Space has a single fixed time, so its Options have no Time button at all.
 const hasTimeModes = () => {
   const times = SCENES[sceneId].times;
   return !times || times.length > 1;
 };
-function syncTimeButton() {
-  if (hasTimeModes()) {
-    if (!timeButton) {
-      timeButton = document.createElement('button');
-      timeButton.addEventListener('click', () => nextTime(timeButton));
-      $('buttons').insertBefore(timeButton, pitchButton);
-    }
-    timeButton.textContent = timeLabel();
-  } else if (timeButton) {
-    const focused = document.activeElement === timeButton;
-    timeButton.remove();
-    timeButton = null;
-    if (focused) pitchButton.focus();
-  }
-}
 
-function showMenu(name) {
+// The menu on screen. Options opens over the title or the pause menu without changing `state`, so
+// `state` also says where its Back button returns to.
+let openMenu = 'title';
+const openOptions = () => showMenu('options');
+const closeOptions = () => showMenu(state, tr('menu.options'));
+
+function showMenu(name, focusPrefix) {
+  openMenu = name;
   setCursorHidden(false);
   const m = MENUS[name]();
   $('title').textContent = m.title;
-  $('subtitle').textContent = m.subtitle;
-  $('help').textContent = controlCopy(controlFlags()).help;
-  timeButton = null;
-  pitchButton = null;
+  const version = $('version');
+  version.textContent = name === 'title' ? appVersionText : '';
+  version.hidden = !version.textContent;
+  $('help').textContent = controlCopy(controlFlags(), LANG).help;
   const box = $('buttons');
   box.replaceChildren(...m.buttons.map((row) => {
     if (row === scenePicker.element) return row;
     const [label, fn] = row;
     const b = document.createElement('button');
     b.textContent = label;
-    if (fn === nextTime) timeButton = b;
-    if (fn === togglePitch) pitchButton = b;
     if (fn === toggleZen) b.setAttribute('aria-pressed', zenMode ? 'true' : 'false');
     b.addEventListener('click', () => fn(b));
     return b;
   }));
   $('overlay').classList.add('show');
   document.body.classList.remove('playing');
-  box.firstChild.focus();
+  const kept = focusPrefix && [...box.querySelectorAll('button')].find((b) => b.textContent.startsWith(focusPrefix));
+  (kept ?? box.firstChild).focus();
 }
 function hideMenu() {
   setCursorHidden(true);
@@ -371,7 +401,7 @@ function controlFlags() {
   };
 }
 
-const tiltLabel = () => (input.gyro.active ? 'Tilt: on' : 'Enable tilt');
+const tiltLabel = () => tr(input.gyro.active ? 'tilt.on' : 'tilt.enable');
 function tiltButton() {
   const { touch, tiltAvailable } = controlFlags();
   return touch && tiltAvailable ? [[tiltLabel(), enableTilt]] : [];
@@ -380,8 +410,8 @@ function tiltButton() {
 async function enableTilt(button) {
   const on = await input.gyro.enable();
   button.textContent = tiltLabel();
-  $('help').textContent = on ? controlCopy(controlFlags()).help
-    : 'Tilt permission denied. Drag to steer.' + (input.gamepadConnected ? ' · ' + controlCopy(controlFlags()).help : '');
+  $('help').textContent = on ? controlCopy(controlFlags(), LANG).help
+    : tr('tilt.denied') + (input.gamepadConnected ? ' · ' + controlCopy(controlFlags(), LANG).help : '');
 }
 
 function start() {
@@ -390,7 +420,7 @@ function start() {
   hideMenu();
   state = 'play';
   document.body.classList.add('playing');
-  toast(controlCopy(controlFlags()).start);
+  toast(controlCopy(controlFlags(), LANG).start);
   report('start');
 }
 function resume() {
@@ -408,10 +438,11 @@ input.on('ok', () => {
     (el?.tagName === 'BUTTON' ? el : $('buttons').firstChild)?.click();
     return;
   }
-  if (state === 'play') { input.recentre(); toast('Re-centred'); }
+  if (state === 'play') { input.recentre(); toast(tr('toast.recentred')); }
 });
 input.on('back', () => {
-  if (state === 'play') pause();
+  if (menuOpen() && openMenu === 'options') closeOptions();
+  else if (state === 'play') pause();
   else if (state === 'pause') resume();
   else exitApp();
 });
@@ -437,7 +468,7 @@ function moveMenuFocus(direction) {
 }
 input.on('navigate', moveMenuFocus);
 input.on('gamepadChanged', () => {
-  if (menuOpen()) $('help').textContent = controlCopy(controlFlags()).help;
+  if (menuOpen()) $('help').textContent = controlCopy(controlFlags(), LANG).help;
 });
 addEventListener('keydown', (e) => {
   if (!menuOpen() || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
@@ -449,6 +480,7 @@ document.addEventListener('visibilitychange', () => {
     if (state === 'play') pause();
     input.motion.stop();
     sound.suspend();
+    skipFrameSample = true;
   } else {
     input.motion.start();
     sound.start();
@@ -478,8 +510,19 @@ function setText(id, text) {
   $(id).textContent = text;
 }
 
-function updateHud() {
-  $('speedFill').style.width = `${((flight.speed - FLIGHT.minSpeed) / (FLIGHT.maxSpeed - FLIGHT.minSpeed)) * 100}%`;
+const speedFade = createSpeedFade(flight.speed);
+let speedOpacity = -1;
+function syncSpeedHidden() {
+  $('speed').style.display = zenMode ? 'none' : '';
+}
+function updateHud(dt) {
+  const speedNorm = (flight.speed - FLIGHT.minSpeed) / (FLIGHT.maxSpeed - FLIGHT.minSpeed);
+  $('speedFill').style.width = `${speedNorm * 100}%`;
+  const wanted = stepSpeedFade(speedFade, flight.speed, dt);
+  if (wanted !== speedOpacity) {
+    speedOpacity = wanted;
+    $('speed').style.opacity = wanted;
+  }
   $('hint').classList.toggle('show', state === 'play' && input.stalled);
 
   const ring = rings.current;
@@ -504,14 +547,19 @@ let last = performance.now();
 let frames = 0;
 let fpsAt = last;
 let fps = 0;
+const frameStats = createFrameStats();
+// The first interval after the app was hidden spans the whole absence, which is not a slow frame.
+let skipFrameSample = false;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000);
+  if (!skipFrameSample) frameStats.add(now - last);
+  skipFrameSample = false;
   last = now;
   input.update(now);
   if (state !== 'pause') {
     // Deep Space has no terrain to avoid: the shared step runs bare, then the bodies nudge the plane off.
-    stepFlight(flight, state === 'play' ? input : AUTOPILOT, dt, world.space ? null : world.terrainAhead(flight, terrain));
+    stepFlight(flight, state === 'play' ? input : idleControls(now / 1000), dt, world.space ? null : world.terrainAhead(flight, terrain));
     world.pushOutOfSpires(flight);
     if (world.space) nudgeOffSpaceBodies(flight, world.space.bodies, dt);
   }
@@ -556,9 +604,9 @@ function frame(now) {
   birds?.update(dt, plane.position);
   balloons?.update(dt, plane.position);
   boats?.update(dt, plane.position);
-  gulls?.update(dt);
+  gulls?.update(dt, plane.position);
   renderer.render(scene, camera);
-  updateHud();
+  updateHud(dt);
 
   frames++;
   if (now - fpsAt >= 1000) {
@@ -572,6 +620,8 @@ function frame(now) {
 setInterval(() => report('status', {
   state, scene: sceneId, fps, source: input.source, stalled: input.stalled, antialias, quality: quality.level, phase: +world.phase.toFixed(3),
   calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
+  // Since the last report: p95 frame time in ms, frames over 16.7 ms and over 33.3 ms, and frames seen.
+  ...frameStats.take(),
   bank: +input.bank.toFixed(2), pitch: +input.pitch.toFixed(2), throttle: +input.throttle.toFixed(2),
 }), 5000);
 
@@ -585,5 +635,6 @@ if (debug) window.__game = {
 };
 report('launch', { launch, ua: navigator.userAgent, antialias, quality: quality.level, scene: sceneId });
 placeCamera(0);
+syncSpeedHidden();
 showMenu('title');
 requestAnimationFrame(frame);

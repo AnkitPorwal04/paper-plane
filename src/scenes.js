@@ -2,8 +2,8 @@
 // and rings; flying, birds, sound and the day-night clock are shared.
 //
 // scene: {
-//   name, looks: compiled day-night keys (see daynight.js),
-//   times: optional fixed time presets (id, label, dayLength: Infinity, phase) for a scene whose clock
+//   nameKey (strings.js key), looks: compiled day-night keys (see daynight.js),
+//   times: optional fixed time presets (id, labelKey, dayLength: Infinity, phase) for a scene whose clock
 //          never runs; the Time button cycles only these and the first is the default (see clock.js),
 //   either an island world:
 //     kit: island colours, hills and props (see landscape.js),
@@ -30,7 +30,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { compileKeys } from './daynight.js';
 import { DAYLIGHT_TIMES } from './clock.js';
-import { rng, pick, part, glowing } from './geometry.js';
+import { rng, pick, part, glowing, aoFactor, shadeByHeight } from './geometry.js';
 import { BIG_R, BIG_H, house } from './landscape.js';
 import { noise2, fbm, ridged, smoothstep } from './noise.js';
 import { millTower, millRotor, softServe } from './sweets.js';
@@ -47,7 +47,7 @@ const ISLANDS = {
 };
 
 const islands = {
-  name: 'Islands',
+  nameKey: 'scene.islands',
   looks: compileKeys([
     {
       e: -0.3, zenith: 0x0a1230, horizon: 0x1b2747, below: 0x0b1626, sun: 0x000000,
@@ -87,14 +87,18 @@ const islands = {
       crown.translate(x, y + 0.08 + h / 2, z);
       const trunk = new THREE.CylinderGeometry(0.018, 0.024, 0.1, 5);
       trunk.translate(x, y + 0.05, z);
-      parts.push(part(crown, ISLANDS.leaves), part(trunk, ISLANDS.trunk));
+      parts.push(
+        shadeByHeight(part(crown, ISLANDS.leaves), (v) => aoFactor(v, y + 0.08, h, 0.65)),
+        shadeByHeight(part(trunk, ISLANDS.trunk), (v) => aoFactor(v, y, 0.1, 0.6)),
+      );
     },
     // Open pine cones, 6 triangles each.
     bigTree(parts, x, y, z, rand) {
       const h = (9 + rand() * 8) / BIG_H;
       const cone = new THREE.ConeGeometry((3 + rand() * 2.5) / BIG_R, h, 6, 1, true);
       cone.translate(x, y + h / 2 - 0.006, z);
-      parts.push(part(cone, rand() < 0.5 ? ISLANDS.leaves : ISLANDS.leavesLight));
+      const pine = part(cone, rand() < 0.5 ? ISLANDS.leaves : ISLANDS.leavesLight);
+      parts.push(shadeByHeight(pine, (v) => aoFactor(v, y - 0.006, h, 0.65)));
     },
   },
   layout: { bigChance: 0.22, bigRadius: [150, 260] },
@@ -340,11 +344,13 @@ function candyColor(h, slope, x, z, out) {
 }
 
 // One prop variant, normalised to unit space by `size` world units (instances are scaled back up), with its sway
-// distances normalised the same way.
-function propVariant(size, build) {
+// distances normalised the same way. ao: [base, reach, floor] of the occlusion baked into its foot (see aoFactor),
+// in world units; base is about where the ground meets it.
+function propVariant(size, build, ao = null) {
   const parts = [];
   build(parts);
   const g = mergeGeometries(parts);
+  if (ao) shadeByHeight(g, (y) => aoFactor(y, ...ao));
   g.scale(1 / size, 1 / size, 1 / size);
   const sway = g.attributes.sway.array;
   for (let i = 0; i < sway.length; i++) sway[i] /= size;
@@ -356,7 +362,7 @@ const LANDMARK = 40; // for castles and giant lollipops
 
 // The tower and sails share a draw call. Only the sails have a nonzero pivot height.
 function windmillGeometry() {
-  const tower = propVariant(LANDMARK, millTower);
+  const tower = propVariant(LANDMARK, millTower, [0, 16, 0.65]);
   const rotor = propVariant(LANDMARK, millRotor);
   const pivot = 21 / LANDMARK;
   rotor.translate(0, pivot, 8 / LANDMARK);
@@ -368,31 +374,39 @@ function windmillGeometry() {
 }
 
 // The prop variants: geometries plus, per kind, the variant indexes; spires are the giant candy canes.
+// footprints: per variant, the radius of the contact shadow under it, in units of the instance's x scale (0: none).
 function candyProps() {
   const variants = [];
+  const footprints = [];
   const kinds = {};
-  const add = (kind, geo) => { (kinds[kind] ??= []).push(variants.length); variants.push(geo); };
-  for (const seed of [1, 2, 3, 4]) add('ball', propVariant(PROP, (p) => ballLollipop(p, asIs, rng(seed))));
-  for (const seed of [5, 6, 7]) add('swirl', propVariant(PROP, (p) => swirlLollipop(p, asIs, rng(seed))));
-  for (const seed of [8, 9, 10]) add('gumdrop', propVariant(PROP, (p) => gumdrop(p, asIs, rng(seed))));
-  add('cane', propVariant(PROP, (p) => candyCane(p, asIs, { height: 10, radius: 0.45, hook: 1.4, bands: 3, sides: 5, arcs: 3, colors: CANDY.canes[0], sway: 0.3 })));
+  // shadow: radius of the contact shadow, in the world units the variant was modelled in.
+  const add = (kind, geo, shadow, size = PROP) => {
+    (kinds[kind] ??= []).push(variants.length);
+    variants.push(geo);
+    footprints.push(shadow / size);
+  };
+  for (const seed of [1, 2, 3, 4]) add('ball', propVariant(PROP, (p) => ballLollipop(p, asIs, rng(seed)), [0.8, 6, 0.6]), 4.5);
+  for (const seed of [5, 6, 7]) add('swirl', propVariant(PROP, (p) => swirlLollipop(p, asIs, rng(seed)), [0.8, 6, 0.6]), 4);
+  for (const seed of [8, 9, 10]) add('gumdrop', propVariant(PROP, (p) => gumdrop(p, asIs, rng(seed)), [0.8, 2.2, 0.6]), 4);
+  add('cane', propVariant(PROP, (p) => candyCane(p, asIs, { height: 10, radius: 0.45, hook: 1.4, bands: 3, sides: 5, arcs: 3, colors: CANDY.canes[0], sway: 0.3 }), [0.8, 5, 0.6]), 3);
   const WALLS = [0xb8733f, 0xa9652f, 0xc4844f], ROOFS = [0xfffbf7, 0xffe2ee, 0xfffbf7];
   for (let i = 0; i < 3; i++) {
     add('house', propVariant(PROP, (p) => house(p, {
       x: 0, z: 0, angle: 0, w: 9 + i, d: 7.5, y0: -2, y1: 6, rh: 4.5, wall: WALLS[i], roof: ROOFS[i],
       chimney: i === 1 ? 0 : 1, chimneyColor: 0xff8db5, dots: [CANDY.bright[i], CANDY.bright[i + 3]], unit: 75,
-    })));
+    })), 11);
   }
-  add('castle', propVariant(LANDMARK, (p) => castle(p, asIs, rng(11))));
-  for (const seed of [12, 13]) add('giant', propVariant(LANDMARK, (p) => swirlLollipop(p, asIs, rng(seed), 3.4, 12, 3)));
-  add('spire', candy.spire.build(5, 0));
-  add('spire', candy.spire.build(9, 1));
-  for (const color of [0xff3b4a, 0x4fd65a, 0xff9a2e, 0xffd84a]) add('bear', propVariant(LANDMARK, (p) => gummyBear(p, color)));
-  for (const [seed, color] of [[14, 0xffb3d9], [15, 0xa8d8ff], [16, 0xd9b8ff]]) add('cotton', propVariant(PROP, (p) => cottonCandyTree(p, asIs, rng(seed), color)));
-  for (const [seed, scoop] of [[17, 0xff9cc4], [18, 0xa9ead0], [19, 0xfff3dc]]) add('icecream', propVariant(PROP, (p) => iceCreamTree(p, asIs, rng(seed), scoop)));
-  add('mill', windmillGeometry());
-  add('peak', propVariant(LANDMARK, softServe));
-  return { variants, kinds, spires: kinds.spire };
+  add('castle', propVariant(LANDMARK, (p) => castle(p, asIs, rng(11)), [0, 16, 0.65]), 42, LANDMARK);
+  for (const seed of [12, 13]) add('giant', propVariant(LANDMARK, (p) => swirlLollipop(p, asIs, rng(seed), 3.4, 12, 3), [1, 20, 0.6]), 10, LANDMARK);
+  // Spires are modelled 1 unit tall, so their shadow is already in units of their scale.
+  for (const [seed, variant] of [[5, 0], [9, 1]]) add('spire', shadeByHeight(candy.spire.build(seed, variant), (y) => aoFactor(y, 0.03, 0.25, 0.6)), 0.14, 1);
+  for (const color of [0xff3b4a, 0x4fd65a, 0xff9a2e, 0xffd84a]) add('bear', propVariant(LANDMARK, (p) => gummyBear(p, color), [2, 16, 0.65]), 17, LANDMARK);
+  for (const [seed, color] of [[14, 0xffb3d9], [15, 0xa8d8ff], [16, 0xd9b8ff]]) add('cotton', propVariant(PROP, (p) => cottonCandyTree(p, asIs, rng(seed), color), [0.8, 12, 0.65]), 4.5);
+  for (const [seed, scoop] of [[17, 0xff9cc4], [18, 0xa9ead0], [19, 0xfff3dc]]) add('icecream', propVariant(PROP, (p) => iceCreamTree(p, asIs, rng(seed), scoop), [0.8, 10, 0.6]), 4);
+  add('mill', windmillGeometry(), 14, LANDMARK);
+  // The soft-serve peak is a mountain buried in a hill: no shadow under it.
+  add('peak', propVariant(LANDMARK, softServe, [-10, 30, 0.75]), 0, LANDMARK);
+  return { variants, footprints, kinds, spires: kinds.spire };
 }
 
 const yTurn = (rand) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * Math.PI * 2);
@@ -559,7 +573,7 @@ function donutGeometry() {
 }
 
 const candy = {
-  name: 'Candy Kingdom',
+  nameKey: 'scene.candy',
   rainbow: true,
   times: DAYLIGHT_TIMES,
   // No night key: Candy never reaches it; the looks start at dusk.
@@ -627,9 +641,9 @@ const SPACE_SPAWN = {
 };
 
 const space = {
-  name: 'Deep Space',
+  nameKey: 'scene.space',
   // The one fixed view: no clock to run, so the Time button stays hidden (see main.js).
-  times: [{ id: 'space', label: 'Deep Space', dayLength: Infinity, phase: 0.75 }],
+  times: [{ id: 'space', labelKey: 'scene.space', dayLength: Infinity, phase: 0.75 }],
   space: true,
   spawn: SPACE_SPAWN,
   rings: {
